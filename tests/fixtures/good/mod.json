@@ -1,6 +1,8 @@
 {
   "id": "nuclearnightmare-community.fixture",
   "name": "Fixture",
+  "description": "A fixture mod.",
+  "categories": ["qol"],
   "version": "0.3.0",
   "scope": "client",
   "game": { "version": "V8.2.3", "build": "26601774" },

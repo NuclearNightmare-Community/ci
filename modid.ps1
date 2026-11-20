@@ -3,8 +3,9 @@
   Mod id helpers for the release tools (distribution story 13; _bmad-output/specs/spec-distribution-v0/mod-ids.md).
   Dot-source it: . (Join-Path $PSScriptRoot 'modid.ps1')
 
-  The block between "# BEGIN modid" and "# END modid" is the id normalizer and the displayName check. verify.ps1 and
-  base-pack/Install-NNMods.ps1 run as standalone copies, so they carry a byte-identical copy of the block;
+  The block between "# BEGIN modid" and "# END modid" is the id normalizer and the displayName, scope, description and
+  categories checks ($ModScopes, $ModCategories). verify.ps1 and base-pack/Install-NNMods.ps1 run as standalone
+  copies, so they carry a byte-identical copy of the block;
   tests/run-modid-tests.ps1 and base-pack.ps1 fail when a copy drifts. Nucleus's lua/pkg/modid.lua implements the same
   rule; both run the cases in tests/modid-cases.json. Keep the block ASCII and runnable on Windows PowerShell 5.1.
 
@@ -80,6 +81,42 @@ function Test-ModScope {
     if ($shown.Length -gt 40) { $shown = $shown.Substring(0, 40) + '...' }
     return "scope: '$shown' is not one of $($ModScopes -join ', ')"
 }
+
+# Mod descriptions and categories (spec-mod-manager-v2 categories.md). Category ids are case-sensitive; the first
+# listed is the mod's primary one. The verifier refuses an unknown id, so adding one needs an index schema bump.
+#   Test-ModDescription $x   -> $null when $x is 1-280 characters of plain text, else "description: <problem>"
+#   Test-ModCategories $x    -> $null when $x is an array of 1-3 distinct ids from $ModCategories, else
+#                               "categories: <problem>" or "categories[<i>]: <problem>"
+$ModCategories = @('gameplay', 'content', 'visuals', 'audio', 'ui', 'qol', 'tools', 'library', 'performance',
+    'multiplayer', 'localization', 'overhaul', 'bug-fixes', 'maps')
+function Test-ModDescription {
+    param([AllowNull()] [AllowEmptyString()] [object] $Description)
+    if ($Description -isnot [string]) { return 'description: missing or not a string' }
+    $s = [string] $Description
+    if ($s.Length -lt 1 -or $s.Length -gt 280) { return "description: must be 1 to 280 characters (has $($s.Length))" }
+    if ($s -cmatch '[\x00-\x1F\x7F]') { return 'description: must not contain control characters' }
+    if ($s.StartsWith(' ') -or $s.EndsWith(' ')) { return 'description: must not start or end with a space' }
+    return $null
+}
+function Test-ModCategories {
+    param([AllowNull()] [object] $Categories)
+    if ($Categories -isnot [array]) { return 'categories: missing or not an array' }
+    $n = $Categories.Count
+    if ($n -lt 1 -or $n -gt 3) { return "categories: must list 1 to 3 categories (has $n)" }
+    $seen = @()
+    for ($i = 0; $i -lt $n; $i++) {
+        $c = $Categories[$i]
+        if ($c -isnot [string]) { return "categories[$i]: not a string" }
+        if (-not ($ModCategories -ccontains $c)) {
+            $shown = [string] $c
+            if ($shown.Length -gt 40) { $shown = $shown.Substring(0, 40) + '...' }
+            return "categories[$i]: '$shown' is not one of $($ModCategories -join ', ') (categories.md)"
+        }
+        if ($seen -ccontains $c) { return "categories[$i]: '$c' is listed more than once" }
+        $seen += $c
+    }
+    return $null
+}
 # END modid
 
 # Get-ModPart 'owner.mod' -> 'mod': everything after the last dot of a normalized id.
@@ -133,7 +170,7 @@ $PinnedUe4ss = 'v3.0.1-1181-g83330635'
 #   -> @{ Errors = string[]; DependsOn = object[] }
 # Every rule release.ps1 applies to a mod.json (release-process.md, mod-ids.md): id through the normalizer, name,
 # version semver (and = -TagVersion when given), scope, game {version, build}, ue4ss = the pinned build, optional
-# displayName, dependsOn an array of {id, version} where no id names a UE4SS built-in mod (matched by folder name in
+# displayName, description and categories (spec-mod-manager-v2 categories.md), dependsOn an array of {id, version} where no id names a UE4SS built-in mod (matched by folder name in
 # any case, before the normalizer, so the message is specific) and every id normalizes. Errors come in the order
 # release.ps1 refuses them (it refuses on the first); a field that already failed isn't checked again. DependsOn holds
 # each entry with its id normalized (other fields kept), for the entries that passed.
@@ -176,6 +213,10 @@ function Test-ModJson {
         $dn = Test-ModDisplayName $Mod.displayName
         if ($dn) { $errors.Add("mod.json field displayName: $dn") }
     }
+    $de = Test-ModDescription $Mod.description
+    if ($de) { $errors.Add("mod.json field $de") }
+    $ca = Test-ModCategories $Mod.categories
+    if ($ca) { $errors.Add("mod.json field $ca") }
     if (-not (& $has $Mod 'dependsOn') -or $Mod.dependsOn -isnot [array]) {
         $errors.Add('mod.json field dependsOn: missing or not an array')
     } else {
