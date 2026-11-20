@@ -66,6 +66,8 @@ try {
         'www id'             = @{ Edit = { param($m) $m.id = 'www.github.com/x.y' }; Want = "mod.json field id: 'www.github.com/x.y': an id is not a URL; use <owner>.<mod> or github.com/<owner>.<mod>" }
         'dependsOn Keybinds' = @{ Edit = { param($m) $m.dependsOn = @([pscustomobject]@{ id = 'Keybinds'; version = '>=1.0.0' }) }; Want = "mod.json field dependsOn[0]: 'Keybinds' is the UE4SS built-in mod Keybinds; UE4SS always ships it, so a released mod doesn't list it" }
         'wrong ue4ss'        = @{ Edit = { param($m) $m.ue4ss = 'v3.0.1-0' }; Want = "mod.json field ue4ss: 'v3.0.1-0' is not the pinned $pinned" }
+        'no description'     = @{ Edit = { param($m) $m.PSObject.Properties.Remove('description') }; Want = 'mod.json field description: missing or not a string' }
+        'unknown category'   = @{ Edit = { param($m) $m.categories = @('qol', 'fun') }; Want = "mod.json field categories[1]: 'fun' is not one of gameplay, content, visuals, audio, ui, qol, tools, library, performance, multiplayer, localization, overhaul, bug-fixes, maps (categories.md)" }
     }
     foreach ($k in $cases.Keys) {
         $c = $cases[$k]
@@ -78,7 +80,7 @@ try {
     $dir = New-Fixture { param($d) Set-ModJson $d { param($m) foreach ($c in $cases.Values) { & $c.Edit $m } } }
     $r = Invoke-Check $dir
     $all = @($cases.Values | ForEach-Object { Has-Line $r.Summary "  $($_.Want)" }) -notcontains $false
-    Ok ($r.Code -eq 1 -and $all) 'mod.json all five at once: every failure in the summary' $r.Summary
+    Ok ($r.Code -eq 1 -and $all) 'mod.json all at once: every failure in the summary' $r.Summary
     $dir = New-Fixture { param($d) Set-Content -LiteralPath (Join-Path $d 'mod.json') -Value '{ "id": ' }
     $r = Invoke-Check $dir
     Ok ($r.Code -eq 1 -and $r.Summary -match '(?m)^  mod\.json is not valid JSON') 'mod.json not JSON: refused' $r.Summary
