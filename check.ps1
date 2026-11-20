@@ -68,7 +68,7 @@ try {
     }
     if ($errs.Count -eq 0) {
         $builtins = @((Get-Content -LiteralPath (Join-Path $PSScriptRoot 'ue4ss-builtins.json') -Raw | ConvertFrom-Json).names)
-        foreach ($e in (Test-ModJson -Mod $mod -Builtins $builtins).Errors) { $errs.Add($e) }
+        foreach ($e in (Test-ModJson -Mod $mod -Builtins $builtins -Root $Repo).Errors) { $errs.Add($e) }
         if ($Tag) {
             $v = if ($mod -is [Management.Automation.PSCustomObject] -and $mod.version -is [string]) { $mod.version } else { '(none)' }
             if ($Tag -cne "v$v") { $errs.Add("tag $Tag does not match mod.json version $v") }
