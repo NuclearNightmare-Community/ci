@@ -4,8 +4,9 @@
   Dot-source it: . (Join-Path $PSScriptRoot 'modid.ps1')
 
   The block between "# BEGIN modid" and "# END modid" is the id normalizer and the displayName, scope, description and
-  categories checks ($ModScopes, $ModCategories). verify.ps1 and base-pack/Install-NNMods.ps1 run as standalone
-  copies, so they carry a byte-identical copy of the block;
+  categories checks ($ModScopes, $ModCategories), and the screenshot bounds with the caption and index-form checks
+  ($ModScreenshot*, Test-ModCaption, Test-ModScreenshots). verify.ps1 and base-pack/Install-NNMods.ps1 run as
+  standalone copies, so they carry a byte-identical copy of the block;
   tests/run-modid-tests.ps1 and base-pack.ps1 fail when a copy drifts. Nucleus's lua/pkg/modid.lua implements the same
   rule; both run the cases in tests/modid-cases.json. Keep the block ASCII and runnable on Windows PowerShell 5.1.
 
@@ -13,8 +14,10 @@
     Get-ModPart <normalized id>                  -> the mod part (after the last dot)
     Test-ModIdOwner -Id -Repo [-Installer]       -> $null when <owner>/<name> owns the id, else a message
     Get-Ue4ssBuiltinMods -BaseJson <base.json>   -> the folder names the pinned UE4SS zip ships under ue4ss/Mods/
-    Test-ModJson -Mod <parsed mod.json> -Builtins <names> [-TagVersion <x.y.z>]
-                                                 -> @{ Errors = <messages>; DependsOn = <normalized entries> }
+    Test-ModJson -Mod <parsed mod.json> -Builtins <names> [-TagVersion <x.y.z>] [-Root <repo folder>]
+                                                 -> @{ Errors = <messages>; DependsOn = <normalized entries>;
+                                                       Screenshots = <checked files, with -Root> }
+    Get-ModImageInfo -Path <file>                -> @{ Error; Format = 'png'|'jpeg'; Width; Height; Size; Bytes }
     $SemverRx, $NameRx, $PinnedUe4ss             -> the mod.json rules' constants
 
   The mod.json rules exist once, here: release.ps1 refuses on the first error, and the public CI repo
@@ -120,6 +123,64 @@ function Test-ModCategories {
     }
     return $null
 }
+
+# Screenshots (spec-mod-manager-v2 story 8; index-format.md "screenshots"): per version, at most $ModScreenshotMax
+# PNG or JPEG images of 1 to $ModScreenshotMaxBytes bytes and $ModScreenshotMinWidth x $ModScreenshotMinHeight to
+# $ModScreenshotMaxWidth x $ModScreenshotMaxHeight pixels, each with a caption. Changing a bound is a format change.
+#   Test-ModCaption $x       -> $null when $x is 1-80 UTF-16 code units of plain text (description's rules), else
+#                               "caption: <problem>"
+#   Test-ModScreenshots $x   -> $null when $x is the index form, an array of 0-6 objects {url, caption, sha256,
+#                               size, width, height} with distinct urls, else "screenshots: <problem>" or
+#                               "screenshots[<i>].<field>: <problem>". The url rule (release asset of the
+#                               package repo, tag v<version>, .png/.jpg/.jpeg) is checked by the caller.
+$ModScreenshotMax = 6
+$ModScreenshotMaxBytes = 2097152
+$ModScreenshotMinWidth = 320
+$ModScreenshotMaxWidth = 3840
+$ModScreenshotMinHeight = 180
+$ModScreenshotMaxHeight = 2160
+$ModCaptionMax = 80
+function Test-ModCaption {
+    param([AllowNull()] [AllowEmptyString()] [object] $Caption)
+    if ($Caption -isnot [string]) { return 'caption: missing or not a string' }
+    $s = [string] $Caption
+    if ($s.Length -lt 1 -or $s.Length -gt $ModCaptionMax) { return "caption: must be 1 to $ModCaptionMax characters (has $($s.Length))" }
+    if ($s -cmatch '[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]') { return 'caption: must not contain control characters' }
+    if ($s -cne $s.Trim()) { return 'caption: must not start or end with a space' }
+    return $null
+}
+function Test-ModScreenshots {
+    param([AllowNull()] [object] $Screenshots)
+    if ($Screenshots -isnot [array]) { return 'screenshots: not an array' }
+    $n = $Screenshots.Count
+    if ($n -gt $ModScreenshotMax) { return "screenshots: must list at most $ModScreenshotMax (has $n)" }
+    $urls = @()
+    for ($i = 0; $i -lt $n; $i++) {
+        $s = $Screenshots[$i]
+        $at = "screenshots[$i]"
+        if ($s -isnot [Management.Automation.PSCustomObject]) { return "${at}: not an object" }
+        $names = @($s.PSObject.Properties | ForEach-Object { $_.Name })
+        foreach ($f in 'url', 'caption', 'sha256', 'size', 'width', 'height') {
+            if (-not ($names -ccontains $f)) { return "$at.${f}: missing" }
+        }
+        if ($s.url -isnot [string] -or $s.url.Length -lt 1) { return "$at.url: not a non-empty string" }
+        $ce = Test-ModCaption $s.caption
+        if ($ce) { return "$at.$ce" }
+        if ($s.sha256 -isnot [string] -or $s.sha256 -cnotmatch '\A[0-9a-fA-F]{64}\z') { return "$at.sha256: not 64 hex digits" }
+        $bounds = @(@('size', 1, $ModScreenshotMaxBytes), @('width', $ModScreenshotMinWidth, $ModScreenshotMaxWidth),
+            @('height', $ModScreenshotMinHeight, $ModScreenshotMaxHeight))
+        foreach ($b in $bounds) {
+            $v = $s.($b[0])
+            if (-not ($v -is [int] -or $v -is [long]) -or $v -lt $b[1] -or $v -gt $b[2]) {
+                return "$at.$($b[0]): not an integer from $($b[1]) to $($b[2])"
+            }
+        }
+        $low = $s.url.ToLowerInvariant()
+        if ($urls -ccontains $low) { return "$at.url: listed more than once" }
+        $urls += $low
+    }
+    return $null
+}
 # END modid
 
 # Get-ModPart 'owner.mod' -> 'mod': everything after the last dot of a normalized id.
@@ -169,24 +230,145 @@ $SemverRx = '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?(\+[0-9A
 $NameRx = '^[A-Za-z0-9][A-Za-z0-9_-]*\z'
 $PinnedUe4ss = 'v3.0.1-1181-g83330635'
 
-# Test-ModJson -Mod <parsed mod.json> -Builtins <UE4SS built-in mod names> [-TagVersion <version>]
-#   -> @{ Errors = string[]; DependsOn = object[] }
+# Get-ModImageInfo -Path <file> -> @{ Error = $null; Format = 'png'|'jpeg'; Width; Height; Size; Bytes = byte[] }, or
+# @{ Error = '<problem>' }. The size is checked (1 to $ModScreenshotMaxBytes) before any byte is read. PNG: the
+# signature then an IHDR chunk; JPEG: SOI, then segments up to a baseline, extended or progressive SOF marker
+# (C0-C2). Never throws; the caller checks links and the extension.
+function Get-ModImageInfo {
+    param([Parameter(Mandatory)] [string] $Path)
+    try {
+        $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+        if ($item.PSIsContainer) { return @{ Error = 'is a folder, not a file' } }
+        $size = [long] $item.Length
+        if ($size -lt 1 -or $size -gt $ModScreenshotMaxBytes) { return @{ Error = "must be 1 to $ModScreenshotMaxBytes bytes (has $size)" } }
+        $b = [IO.File]::ReadAllBytes($item.FullName)
+    } catch { return @{ Error = "cannot be read ($($_.Exception.Message))" } }
+    if ([long] $b.Length -ne $size) { return @{ Error = 'changed while being read' } }
+    $u16 = { param([int] $at) ([int] $b[$at] * 256) + [int] $b[$at + 1] }
+    $png = [byte[]] (0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+    $isPng = $b.Length -ge 8
+    for ($i = 0; $isPng -and $i -lt 8; $i++) { if ($b[$i] -ne $png[$i]) { $isPng = $false } }
+    if ($isPng) {
+        # Chunk length 13, type IHDR, then width and height as big-endian 32-bit numbers.
+        if ($b.Length -lt 24 -or (& $u16 8) -ne 0 -or (& $u16 10) -ne 13 -or $b[12] -ne 0x49 -or $b[13] -ne 0x48 -or
+            $b[14] -ne 0x44 -or $b[15] -ne 0x52) { return @{ Error = 'is not a valid PNG (no IHDR chunk after the signature)' } }
+        $w = [long] (& $u16 16) * 65536 + (& $u16 18)
+        $h = [long] (& $u16 20) * 65536 + (& $u16 22)
+        return @{ Error = $null; Format = 'png'; Width = $w; Height = $h; Size = $size; Bytes = $b }
+    }
+    if ($b.Length -ge 4 -and $b[0] -eq 0xFF -and $b[1] -eq 0xD8) {
+        $i = 2
+        while ($i + 1 -lt $b.Length) {
+            if ($b[$i] -ne 0xFF) { return @{ Error = 'is not a valid JPEG (a segment does not start with a marker)' } }
+            $m = $b[$i + 1]
+            if ($m -eq 0xFF) { $i++; continue }                                          # fill byte
+            if ($m -eq 0x01 -or ($m -ge 0xD0 -and $m -le 0xD7)) { $i += 2; continue }   # markers without a length
+            if ($m -eq 0xD9 -or $m -eq 0xDA) { break }                                   # image or scan before any SOF
+            if ($i + 3 -ge $b.Length) { break }
+            $len = & $u16 ($i + 2)
+            if ($len -lt 2) { return @{ Error = 'is not a valid JPEG (a segment length is below 2)' } }
+            if ($m -ge 0xC0 -and $m -le 0xCF -and $m -ne 0xC4 -and $m -ne 0xC8 -and $m -ne 0xCC) {
+                if ($m -gt 0xC2) { return @{ Error = 'is a JPEG kind other than baseline or progressive (lossless or arithmetic-coded)' } }
+                if ($len -lt 8 -or $i + 8 -ge $b.Length) { return @{ Error = 'is not a valid JPEG (its SOF segment is cut short)' } }
+                $h = [long] (& $u16 ($i + 5))
+                $w = [long] (& $u16 ($i + 7))
+                return @{ Error = $null; Format = 'jpeg'; Width = $w; Height = $h; Size = $size; Bytes = $b }
+            }
+            $i += 2 + $len
+        }
+        return @{ Error = 'is not a valid JPEG (no SOF marker before the image data)' }
+    }
+    return @{ Error = 'is neither a PNG nor a JPEG' }
+}
+
+# Test-ModScreenshotFiles <mod.json screenshots> [-Root <repo folder>] -> @{ Errors; Files }: the mod.json form
+# (an array of 0-$ModScreenshotMax objects {file, caption}; file a repo-relative path with / separators, segments
+# [A-Za-z0-9._-]+ and not . or .., at most 200 characters, ending .png, .jpg or .jpeg in any case, no file listed
+# twice in any case; caption Test-ModCaption) and, with -Root, each file: a regular file under the root with no link
+# on its path, Get-ModImageInfo's checks, content matching the extension, width and height within the bounds.
+# Files: @{ File; Caption; Ext = 'png'|'jpg'; Format; Width; Height; Size; Bytes } per file that passed (with -Root).
+function Test-ModScreenshotFiles {
+    param([AllowNull()] [object] $Screenshots, [string] $Root)
+    $errors = [Collections.Generic.List[string]]::new()
+    $files = [Collections.Generic.List[object]]::new()
+    $out = { @{ Errors = $errors.ToArray(); Files = $files.ToArray() } }
+    if ($Screenshots -isnot [array]) { $errors.Add('mod.json field screenshots: not an array'); return & $out }
+    if ($Screenshots.Count -gt $ModScreenshotMax) {
+        $errors.Add("mod.json field screenshots: must list at most $ModScreenshotMax (has $($Screenshots.Count))"); return & $out
+    }
+    $seen = @()
+    for ($i = 0; $i -lt $Screenshots.Count; $i++) {
+        $s = $Screenshots[$i]
+        $at = "mod.json field screenshots[$i]"
+        if ($s -isnot [Management.Automation.PSCustomObject]) { $errors.Add("${at}: not an object {file, caption}"); continue }
+        $names = @($s.PSObject.Properties | ForEach-Object { $_.Name })
+        $f = if ($names -ccontains 'file') { $s.file } else { $null }
+        if ($f -isnot [string] -or $f.Length -lt 1 -or $f.Length -gt 200) { $errors.Add("$at.file: missing or not a string of 1 to 200 characters"); continue }
+        $shown = if ($f.Length -gt 60) { $f.Substring(0, 60) + '...' } else { $f }
+        $segs = $f.Split('/')
+        $badSeg = @($segs | Where-Object { $_ -cnotmatch '\A[A-Za-z0-9._-]+\z' -or $_ -ceq '.' -or $_ -ceq '..' })
+        if ($badSeg.Count) {
+            $errors.Add("$at.file: '$shown' is not a repo-relative path of [A-Za-z0-9._-] segments joined by / (no . or .. segment)"); continue
+        }
+        if ($f -notmatch '\.(png|jpe?g)\z') { $errors.Add("$at.file: '$shown' does not end in .png, .jpg or .jpeg"); continue }
+        $named = $Matches[1]
+        $ext = if ($named.ToLowerInvariant() -ceq 'png') { 'png' } else { 'jpg' }
+        if ($seen -contains $f.ToLowerInvariant()) { $errors.Add("$at.file: '$shown' is listed more than once"); continue }
+        $seen += $f.ToLowerInvariant()
+        $cap = if ($names -ccontains 'caption') { $s.caption } else { $null }
+        $ce = Test-ModCaption $cap
+        if ($ce) { $errors.Add("$at.$ce"); continue }
+        if (-not $Root) { continue }
+        # Walk the path below the root one segment at a time, so a link anywhere on it is seen.
+        $cur = $Root
+        $it = $null
+        $problem = $null
+        for ($k = 0; $k -lt $segs.Count; $k++) {
+            $cur = Join-Path $cur $segs[$k]
+            $it = Get-Item -LiteralPath $cur -Force -ErrorAction SilentlyContinue
+            if (-not $it) { $problem = 'is not in the repo'; break }
+            if ($it.Attributes -band [IO.FileAttributes]::ReparsePoint) { $problem = "is a link (at $(($segs[0..$k]) -join '/'))"; break }
+            if ($k -lt $segs.Count - 1 -and -not $it.PSIsContainer) { $problem = "is not in the repo ($(($segs[0..$k]) -join '/') is a file)"; break }
+        }
+        if (-not $problem -and $it.PSIsContainer) { $problem = 'is a folder, not a file' }
+        if ($problem) { $errors.Add("$at.file: '$shown' $problem"); continue }
+        $img = Get-ModImageInfo -Path $cur
+        if ($img.Error) { $errors.Add("$at.file: '$shown' $($img.Error)"); continue }
+        $want = if ($ext -ceq 'png') { 'png' } else { 'jpeg' }
+        if ($img.Format -cne $want) { $errors.Add("$at.file: '$shown' holds a $($img.Format.ToUpperInvariant()) image but is named .$named"); continue }
+        if ($img.Width -lt $ModScreenshotMinWidth -or $img.Width -gt $ModScreenshotMaxWidth -or
+            $img.Height -lt $ModScreenshotMinHeight -or $img.Height -gt $ModScreenshotMaxHeight) {
+            $errors.Add("$at.file: '$shown' is $($img.Width)x$($img.Height) pixels; $($ModScreenshotMinWidth)x$ModScreenshotMinHeight to $($ModScreenshotMaxWidth)x$ModScreenshotMaxHeight allowed")
+            continue
+        }
+        $files.Add(@{ File = $f; Caption = $cap; Ext = $ext; Format = $img.Format; Width = $img.Width; Height = $img.Height
+                Size = $img.Size; Bytes = $img.Bytes })
+    }
+    return & $out
+}
+
+# Test-ModJson -Mod <parsed mod.json> -Builtins <UE4SS built-in mod names> [-TagVersion <version>] [-Root <folder>]
+#   -> @{ Errors = string[]; DependsOn = object[]; Screenshots = object[] }
 # Every rule release.ps1 applies to a mod.json (release-process.md, mod-ids.md), in the order errors are added:
 # id, name, version and ue4ss present as non-empty strings; id through the normalizer; name; version semver (and
 # = -TagVersion when given); scope; game {version, build}; ue4ss = the pinned build; optional displayName;
-# description and categories (spec-mod-manager-v2 categories.md); dependsOn an array of {id, version} where no id
-# names a UE4SS built-in mod (matched by folder name in any case, before the normalizer, so the message is specific)
-# and every id normalizes. release.ps1 refuses on the first; a field that already failed isn't checked again.
-# DependsOn holds each entry with its id normalized (other fields kept), for the entries that passed.
+# description and categories (spec-mod-manager-v2 categories.md); optional screenshots (Test-ModScreenshotFiles; the
+# files themselves only with -Root, the folder mod.json's paths are relative to); dependsOn an array of {id, version}
+# where no id names a UE4SS built-in mod (matched by folder name in any case, before the normalizer, so the message
+# is specific) and every id normalizes. release.ps1 refuses on the first; a field that already failed isn't checked
+# again. DependsOn holds each entry with its id normalized (other fields kept), for the entries that passed;
+# Screenshots the checked files (Test-ModScreenshotFiles' Files, with -Root).
 function Test-ModJson {
-    param([AllowNull()] [object] $Mod, [AllowNull()] [AllowEmptyCollection()] [string[]] $Builtins = @(), [string] $TagVersion)
+    param([AllowNull()] [object] $Mod, [AllowNull()] [AllowEmptyCollection()] [string[]] $Builtins = @(), [string] $TagVersion,
+        [string] $Root)
     $errors = [Collections.Generic.List[string]]::new()
     $deps = [Collections.Generic.List[object]]::new()
+    $shots = @()
     $isObj = { param($o) $o -is [Management.Automation.PSCustomObject] }
     $has = { param($o, [string] $n) (& $isObj $o) -and $o.PSObject.Properties.Name -ccontains $n }
     if (-not (& $isObj $Mod)) {
         $errors.Add('mod.json is not a JSON object')
-        return @{ Errors = $errors.ToArray(); DependsOn = $deps.ToArray() }
+        return @{ Errors = $errors.ToArray(); DependsOn = $deps.ToArray(); Screenshots = $shots }
     }
     $bad = @{}
     foreach ($f in 'id', 'name', 'version', 'ue4ss') {
@@ -221,6 +403,11 @@ function Test-ModJson {
     if ($de) { $errors.Add("mod.json field $de") }
     $ca = Test-ModCategories $Mod.categories
     if ($ca) { $errors.Add("mod.json field $ca") }
+    if (& $has $Mod 'screenshots') {
+        $sf = Test-ModScreenshotFiles $Mod.screenshots -Root $Root
+        foreach ($e in $sf.Errors) { $errors.Add($e) }
+        $shots = $sf.Files
+    }
     if (-not (& $has $Mod 'dependsOn') -or $Mod.dependsOn -isnot [array]) {
         $errors.Add('mod.json field dependsOn: missing or not an array')
     } else {
@@ -239,5 +426,5 @@ function Test-ModJson {
             $deps.Add([pscustomobject]$copy)
         }
     }
-    return @{ Errors = $errors.ToArray(); DependsOn = $deps.ToArray() }
+    return @{ Errors = $errors.ToArray(); DependsOn = $deps.ToArray(); Screenshots = $shots }
 }
