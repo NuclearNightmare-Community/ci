@@ -84,7 +84,8 @@ function Test-ModScope {
 
 # Mod descriptions and categories (spec-mod-manager-v2 categories.md). Category ids are case-sensitive; the first
 # listed is the mod's primary one. The verifier refuses an unknown id, so adding one needs an index schema bump.
-#   Test-ModDescription $x   -> $null when $x is 1-280 characters of plain text, else "description: <problem>"
+#   Test-ModDescription $x   -> $null when $x is 1-280 UTF-16 code units (.Length) of plain text, else
+#                               "description: <problem>"
 #   Test-ModCategories $x    -> $null when $x is an array of 1-3 distinct ids from $ModCategories, else
 #                               "categories: <problem>" or "categories[<i>]: <problem>"
 $ModCategories = @('gameplay', 'content', 'visuals', 'audio', 'ui', 'qol', 'tools', 'library', 'performance',
@@ -94,8 +95,10 @@ function Test-ModDescription {
     if ($Description -isnot [string]) { return 'description: missing or not a string' }
     $s = [string] $Description
     if ($s.Length -lt 1 -or $s.Length -gt 280) { return "description: must be 1 to 280 characters (has $($s.Length))" }
-    if ($s -cmatch '[\x00-\x1F\x7F]') { return 'description: must not contain control characters' }
-    if ($s.StartsWith(' ') -or $s.EndsWith(' ')) { return 'description: must not start or end with a space' }
+    # Control, format (bidi overrides, zero-width) and line/paragraph separator characters, as index.ps1 -Reason.
+    if ($s -cmatch '[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]') { return 'description: must not contain control characters' }
+    # Any Unicode white space at either end (NBSP, U+3000 included), so an all-blank description is refused too.
+    if ($s -cne $s.Trim()) { return 'description: must not start or end with a space' }
     return $null
 }
 function Test-ModCategories {
@@ -168,12 +171,13 @@ $PinnedUe4ss = 'v3.0.1-1181-g83330635'
 
 # Test-ModJson -Mod <parsed mod.json> -Builtins <UE4SS built-in mod names> [-TagVersion <version>]
 #   -> @{ Errors = string[]; DependsOn = object[] }
-# Every rule release.ps1 applies to a mod.json (release-process.md, mod-ids.md): id through the normalizer, name,
-# version semver (and = -TagVersion when given), scope, game {version, build}, ue4ss = the pinned build, optional
-# displayName, description and categories (spec-mod-manager-v2 categories.md), dependsOn an array of {id, version} where no id names a UE4SS built-in mod (matched by folder name in
-# any case, before the normalizer, so the message is specific) and every id normalizes. Errors come in the order
-# release.ps1 refuses them (it refuses on the first); a field that already failed isn't checked again. DependsOn holds
-# each entry with its id normalized (other fields kept), for the entries that passed.
+# Every rule release.ps1 applies to a mod.json (release-process.md, mod-ids.md), in the order errors are added:
+# id, name, version and ue4ss present as non-empty strings; id through the normalizer; name; version semver (and
+# = -TagVersion when given); scope; game {version, build}; ue4ss = the pinned build; optional displayName;
+# description and categories (spec-mod-manager-v2 categories.md); dependsOn an array of {id, version} where no id
+# names a UE4SS built-in mod (matched by folder name in any case, before the normalizer, so the message is specific)
+# and every id normalizes. release.ps1 refuses on the first; a field that already failed isn't checked again.
+# DependsOn holds each entry with its id normalized (other fields kept), for the entries that passed.
 function Test-ModJson {
     param([AllowNull()] [object] $Mod, [AllowNull()] [AllowEmptyCollection()] [string[]] $Builtins = @(), [string] $TagVersion)
     $errors = [Collections.Generic.List[string]]::new()
