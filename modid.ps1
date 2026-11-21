@@ -232,8 +232,8 @@ $PinnedUe4ss = 'v3.0.1-1181-g83330635'
 
 # Get-ModImageInfo -Path <file> -> @{ Error = $null; Format = 'png'|'jpeg'; Width; Height; Size; Bytes = byte[] }, or
 # @{ Error = '<problem>' }. The size is checked (1 to $ModScreenshotMaxBytes) before any byte is read. PNG: the
-# signature then an IHDR chunk; JPEG: SOI, then segments up to a baseline, extended or progressive SOF marker
-# (C0-C2). Never throws; the caller checks links and the extension.
+# signature then an IHDR chunk; JPEG: SOI, then segments up to a baseline (C0) or progressive (C2) SOF marker with
+# 8-bit precision. Never throws; the caller checks links and the extension.
 function Get-ModImageInfo {
     param([Parameter(Mandatory)] [string] $Path)
     try {
@@ -268,8 +268,9 @@ function Get-ModImageInfo {
             $len = & $u16 ($i + 2)
             if ($len -lt 2) { return @{ Error = 'is not a valid JPEG (a segment length is below 2)' } }
             if ($m -ge 0xC0 -and $m -le 0xCF -and $m -ne 0xC4 -and $m -ne 0xC8 -and $m -ne 0xCC) {
-                if ($m -gt 0xC2) { return @{ Error = 'is a JPEG kind other than baseline or progressive (lossless or arithmetic-coded)' } }
+                if ($m -ne 0xC0 -and $m -ne 0xC2) { return @{ Error = 'is a JPEG kind other than baseline or progressive (extended, lossless or arithmetic-coded)' } }
                 if ($len -lt 8 -or $i + 8 -ge $b.Length) { return @{ Error = 'is not a valid JPEG (its SOF segment is cut short)' } }
+                if ($b[$i + 4] -ne 8) { return @{ Error = "is a $($b[$i + 4])-bit JPEG; only 8-bit baseline or progressive JPEGs are allowed" } }
                 $h = [long] (& $u16 ($i + 5))
                 $w = [long] (& $u16 ($i + 7))
                 return @{ Error = $null; Format = 'jpeg'; Width = $w; Height = $h; Size = $size; Bytes = $b }
@@ -306,9 +307,9 @@ function Test-ModScreenshotFiles {
         if ($f -isnot [string] -or $f.Length -lt 1 -or $f.Length -gt 200) { $errors.Add("$at.file: missing or not a string of 1 to 200 characters"); continue }
         $shown = if ($f.Length -gt 60) { $f.Substring(0, 60) + '...' } else { $f }
         $segs = $f.Split('/')
-        $badSeg = @($segs | Where-Object { $_ -cnotmatch '\A[A-Za-z0-9._-]+\z' -or $_ -ceq '.' -or $_ -ceq '..' })
+        $badSeg = @($segs | Where-Object { $_ -cnotmatch '\A[A-Za-z0-9._-]+\z' -or $_.EndsWith('.') })
         if ($badSeg.Count) {
-            $errors.Add("$at.file: '$shown' is not a repo-relative path of [A-Za-z0-9._-] segments joined by / (no . or .. segment)"); continue
+            $errors.Add("$at.file: '$shown' is not a repo-relative path of [A-Za-z0-9._-] segments joined by / (no segment ending in a dot, such as . or ..)"); continue
         }
         if ($f -notmatch '\.(png|jpe?g)\z') { $errors.Add("$at.file: '$shown' does not end in .png, .jpg or .jpeg"); continue }
         $named = $Matches[1]
