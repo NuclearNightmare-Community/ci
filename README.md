@@ -17,7 +17,7 @@ Version 0.1.0.
 
 Both linters skip the folders `build`, `.worktrees`, `unreal`, `native`, `ue4ss-src`, `ci` and `nucleus`. A finding that can't be fixed without changing behaviour gets an inline `-- luacheck: ignore <code>` or `[Diagnostics.CodeAnalysis.SuppressMessage(...)]` with a reason; global rule exclusions live only in `lint/`, each with a one-line reason.
 
-The workflow sets `NN_CI=1`. A mod's unit tests that need the maintainer's workspace (the run-guard tests, custom-difficulty's VM runner test) print `SKIP (CI): <reason>` and pass only then. It also sets `NN_MODID_CASES` (the shared id cases in this repo) and, with `nucleus-ref`, `NN_NUCLEUS` (a Nucleus checkout for mods whose tests load core's Lua; the Mod Manager).
+The workflow sets `NN_CI=1`. A mod's unit tests that need the maintainer's workspace (the run-guard tests, Custom Game Settings' VM runner test) print `SKIP (CI): <reason>` and pass only then. It also sets `NN_MODID_CASES` (the shared id cases in this repo) and, with `nucleus-ref`, `NN_NUCLEUS` (a Nucleus checkout for mods whose tests load core's Lua; the Mod Manager).
 
 What CI doesn't run: game, VM or two-player runs, Nucleus's C++ build and Blueprint cook, `build.ps1`, `release.ps1`, signing. A tag push only checks tag = version; CI never builds or attaches release zips. The catalog's SHA-256 comes from the zip the maintainer's `release.ps1` builds, and a CI-built zip could differ (deflate output differs between .NET runtimes, and line endings follow `core.autocrlf`), so a second builder would make the verifier reject downloads.
 
@@ -75,7 +75,7 @@ Both values are the same full commit SHA; the workflow fails before it checks an
 Nothing here has been pushed. In this order:
 
 1. Create the public repo `NuclearNightmare-Community/ci` (no template, no README) and push this repo's `main` to it, so the commit the mod repos pin exists on GitHub before anything calls it. Optionally tag that commit `v0.1.0` to match the `# v0.1.0` comments.
-2. Create the mod repos that don't exist on GitHub yet (`NuclearNightmare-Community/<repo name>`; at present `imposter-panel-fix` and `random-mode`, the two without an `origin` remote; `nucleus`, `waypoints`, `hud-clock`, `custom-difficulty`, `whistle-mute` and `mod-manager` already exist), then push each mod repo's `main`. Push `nucleus` before `mod-manager`, and push Nucleus's tag named by the Mod Manager's `nucleus-ref`. Every push runs the check; confirm it passes.
+2. Create the mod repos that don't exist on GitHub yet (`NuclearNightmare-Community/<repo name>`; at present `imposter-panel-fix` and `random-mode`, the two without an `origin` remote; `nucleus`, `waypoints`, `hud-clock`, `custom-game-settings`, `whistle-mute` and `mod-manager` already exist), then push each mod repo's `main`. Push `nucleus` before `mod-manager`, and push Nucleus's tag named by the Mod Manager's `nucleus-ref`. Every push runs the check; confirm it passes.
 3. In each mod repo, add a ruleset on `main` that requires the status check `ci / check` (and blocks force pushes and deletion).
 4. In the organization's Actions settings, allow only actions from the organization plus `actions/checkout`, and require full-length commit SHAs for actions if offered.
 5. After any change here: merge it to `main`, push, then run `tools/ci/pin.ps1` in the workspace and commit and push each mod repo's `ci.yml`.
