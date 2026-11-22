@@ -68,6 +68,7 @@ try {
         'wrong ue4ss'        = @{ Edit = { param($m) $m.ue4ss = 'v3.0.1-0' }; Want = "mod.json field ue4ss: 'v3.0.1-0' is not the pinned $pinned" }
         'no description'     = @{ Edit = { param($m) $m.PSObject.Properties.Remove('description') }; Want = 'mod.json field description: missing or not a string' }
         'missing screenshot' = @{ Edit = { param($m) $m | Add-Member -NotePropertyName screenshots -NotePropertyValue @([pscustomobject]@{ file = 'shots/none.png'; caption = 'A shot' }) }; Want = "mod.json field screenshots[0].file: 'shots/none.png' is not in the repo" }
+        'missing icon'       = @{ Edit = { param($m) $m | Add-Member -NotePropertyName icon -NotePropertyValue 'art/none.png' }; Want = "mod.json field icon: 'art/none.png' is not in the repo" }
         'unknown category'   = @{ Edit = { param($m) $m.categories = @('qol', 'fun') }; Want = "mod.json field categories[1]: 'fun' is not one of gameplay, content, visuals, audio, ui, qol, tools, library, performance, multiplayer, localization, overhaul, bug-fixes, maps (categories.md)" }
     }
     foreach ($k in $cases.Keys) {

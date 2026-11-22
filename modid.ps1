@@ -5,7 +5,8 @@
 
   The block between "# BEGIN modid" and "# END modid" is the id normalizer and the displayName, scope, description and
   categories checks ($ModScopes, $ModCategories), and the screenshot bounds with the caption and index-form checks
-  ($ModScreenshot*, Test-ModCaption, Test-ModScreenshots). verify.ps1 and base-pack/Install-NNMods.ps1 run as
+  ($ModScreenshot*, Test-ModCaption, Test-ModScreenshots), and the icon bounds with the index-form check ($ModIcon*,
+  Test-ModIcon). verify.ps1 and base-pack/Install-NNMods.ps1 run as
   standalone copies, so they carry a byte-identical copy of the block;
   tests/run-modid-tests.ps1 and base-pack.ps1 fail when a copy drifts. Nucleus's lua/pkg/modid.lua implements the same
   rule; both run the cases in tests/modid-cases.json. Keep the block ASCII and runnable on Windows PowerShell 5.1.
@@ -16,8 +17,11 @@
     Get-Ue4ssBuiltinMods -BaseJson <base.json>   -> the folder names the pinned UE4SS zip ships under ue4ss/Mods/
     Test-ModJson -Mod <parsed mod.json> -Builtins <names> [-TagVersion <x.y.z>] [-Root <repo folder>]
                                                  -> @{ Errors = <messages>; DependsOn = <normalized entries>;
-                                                       Screenshots = <checked files, with -Root> }
-    Get-ModImageInfo -Path <file>                -> @{ Error; Format = 'png'|'jpeg'; Width; Height; Size; Bytes }
+                                                       Screenshots = <checked files, with -Root>;
+                                                       Icon = <checked icon file, with -Root, or $null> }
+    Get-ModImageInfo -Path <file> [-MaxBytes <n>] -> @{ Error; Format = 'png'|'jpeg'; Width; Height; Size; Bytes }
+    Test-ModScreenshotFiles / Test-ModIconFile   -> the mod.json screenshots / icon form, and the files with -Root
+    Test-ModRepoPathForm, Find-ModRepoFile       -> the repo-relative path rule and the link-free walk both use
     $SemverRx, $NameRx, $PinnedUe4ss             -> the mod.json rules' constants
 
   The mod.json rules exist once, here: release.ps1 refuses on the first error, and the public CI repo
@@ -181,6 +185,31 @@ function Test-ModScreenshots {
     }
     return $null
 }
+
+# Icon (spec-mod-manager-v2 story 10; index-format.md "icon"): per version, one square PNG of 1 to $ModIconMaxBytes
+# bytes and $ModIconMinSize to $ModIconMaxSize pixels a side. Changing a bound is a format change.
+#   Test-ModIcon $x          -> $null when $x is the index form, an object with url (non-empty string), sha256 (64
+#                               hex) and size (integer 1 to $ModIconMaxBytes), extra fields ignored, else
+#                               "icon: <problem>" or "icon.<field>: <problem>". The url rule (release asset of the
+#                               package repo, tag v<version>, .png) is checked by the caller.
+$ModIconMaxBytes = 262144
+$ModIconMinSize = 64
+$ModIconMaxSize = 512
+function Test-ModIcon {
+    param([AllowNull()] [object] $Icon)
+    if ($Icon -isnot [Management.Automation.PSCustomObject]) { return 'icon: not an object' }
+    $names = @($Icon.PSObject.Properties | ForEach-Object { $_.Name })
+    foreach ($f in 'url', 'sha256', 'size') {
+        if (-not ($names -ccontains $f)) { return "icon.${f}: missing" }
+    }
+    if ($Icon.url -isnot [string] -or $Icon.url.Length -lt 1) { return 'icon.url: not a non-empty string' }
+    if ($Icon.sha256 -isnot [string] -or $Icon.sha256 -cnotmatch '\A[0-9a-fA-F]{64}\z') { return 'icon.sha256: not 64 hex digits' }
+    $v = $Icon.size
+    if (-not ($v -is [int] -or $v -is [long]) -or $v -lt 1 -or $v -gt $ModIconMaxBytes) {
+        return "icon.size: not an integer from 1 to $ModIconMaxBytes"
+    }
+    return $null
+}
 # END modid
 
 # Get-ModPart 'owner.mod' -> 'mod': everything after the last dot of a normalized id.
@@ -230,17 +259,17 @@ $SemverRx = '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?(\+[0-9A
 $NameRx = '^[A-Za-z0-9][A-Za-z0-9_-]*\z'
 $PinnedUe4ss = 'v3.0.1-1181-g83330635'
 
-# Get-ModImageInfo -Path <file> -> @{ Error = $null; Format = 'png'|'jpeg'; Width; Height; Size; Bytes = byte[] }, or
-# @{ Error = '<problem>' }. The size is checked (1 to $ModScreenshotMaxBytes) before any byte is read. PNG: the
-# signature then an IHDR chunk; JPEG: SOI, then segments up to a baseline (C0) or progressive (C2) SOF marker with
-# 8-bit precision. Never throws; the caller checks links and the extension.
+# Get-ModImageInfo -Path <file> [-MaxBytes <n>] -> @{ Error = $null; Format = 'png'|'jpeg'; Width; Height; Size;
+# Bytes = byte[] }, or @{ Error = '<problem>' }. The size is checked (1 to -MaxBytes, default $ModScreenshotMaxBytes)
+# before any byte is read. PNG: the signature then an IHDR chunk; JPEG: SOI, then segments up to a baseline (C0) or
+# progressive (C2) SOF marker with 8-bit precision. Never throws; the caller checks links and the extension.
 function Get-ModImageInfo {
-    param([Parameter(Mandatory)] [string] $Path)
+    param([Parameter(Mandatory)] [string] $Path, [long] $MaxBytes = $ModScreenshotMaxBytes)
     try {
         $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
         if ($item.PSIsContainer) { return @{ Error = 'is a folder, not a file' } }
         $size = [long] $item.Length
-        if ($size -lt 1 -or $size -gt $ModScreenshotMaxBytes) { return @{ Error = "must be 1 to $ModScreenshotMaxBytes bytes (has $size)" } }
+        if ($size -lt 1 -or $size -gt $MaxBytes) { return @{ Error = "must be 1 to $MaxBytes bytes (has $size)" } }
         $b = [IO.File]::ReadAllBytes($item.FullName)
     } catch { return @{ Error = "cannot be read ($($_.Exception.Message))" } }
     if ([long] $b.Length -ne $size) { return @{ Error = 'changed while being read' } }
@@ -282,6 +311,41 @@ function Get-ModImageInfo {
     return @{ Error = 'is neither a PNG nor a JPEG' }
 }
 
+# Get-ModShownPath <path> -> the path for a message, cut to 60 characters plus '...'.
+function Get-ModShownPath {
+    param([AllowEmptyString()] [string] $File)
+    if ($File.Length -gt 60) { return $File.Substring(0, 60) + '...' }
+    return $File
+}
+
+# Test-ModRepoPathForm <path> -> $true when the path is repo-relative: / separators, each segment [A-Za-z0-9._-]+ and
+# not ending in a dot (so never . or ..; Windows drops a trailing dot, which would let two spellings name one file).
+# The caller checks the length (1 to 200 characters) and the extension.
+function Test-ModRepoPathForm {
+    param([AllowEmptyString()] [string] $File)
+    $badSeg = @($File.Split('/') | Where-Object { $_ -cnotmatch '\A[A-Za-z0-9._-]+\z' -or $_.EndsWith('.') })
+    return $badSeg.Count -eq 0
+}
+
+# Find-ModRepoFile -Root <repo folder> -File <path passing Test-ModRepoPathForm> -> @{ Path = <full path>; Problem =
+# $null } for a regular file under the root with no link (reparse point) anywhere on its path, else @{ Problem =
+# '<problem>' }. Walks the path one segment at a time, so a link anywhere on it is seen.
+function Find-ModRepoFile {
+    param([Parameter(Mandatory)] [string] $Root, [Parameter(Mandatory)] [string] $File)
+    $segs = $File.Split('/')
+    $cur = $Root
+    $it = $null
+    for ($k = 0; $k -lt $segs.Count; $k++) {
+        $cur = Join-Path $cur $segs[$k]
+        $it = Get-Item -LiteralPath $cur -Force -ErrorAction SilentlyContinue
+        if (-not $it) { return @{ Problem = 'is not in the repo' } }
+        if ($it.Attributes -band [IO.FileAttributes]::ReparsePoint) { return @{ Problem = "is a link (at $(($segs[0..$k]) -join '/'))" } }
+        if ($k -lt $segs.Count - 1 -and -not $it.PSIsContainer) { return @{ Problem = "is not in the repo ($(($segs[0..$k]) -join '/') is a file)" } }
+    }
+    if ($it.PSIsContainer) { return @{ Problem = 'is a folder, not a file' } }
+    return @{ Path = $cur; Problem = $null }
+}
+
 # Test-ModScreenshotFiles <mod.json screenshots> [-Root <repo folder>] -> @{ Errors; Files }: the mod.json form
 # (an array of 0-$ModScreenshotMax objects {file, caption}; file a repo-relative path with / separators, segments
 # [A-Za-z0-9._-]+ and not . or .., at most 200 characters, ending .png, .jpg or .jpeg in any case, no file listed
@@ -305,10 +369,8 @@ function Test-ModScreenshotFiles {
         $names = @($s.PSObject.Properties | ForEach-Object { $_.Name })
         $f = if ($names -ccontains 'file') { $s.file } else { $null }
         if ($f -isnot [string] -or $f.Length -lt 1 -or $f.Length -gt 200) { $errors.Add("$at.file: missing or not a string of 1 to 200 characters"); continue }
-        $shown = if ($f.Length -gt 60) { $f.Substring(0, 60) + '...' } else { $f }
-        $segs = $f.Split('/')
-        $badSeg = @($segs | Where-Object { $_ -cnotmatch '\A[A-Za-z0-9._-]+\z' -or $_.EndsWith('.') })
-        if ($badSeg.Count) {
+        $shown = Get-ModShownPath $f
+        if (-not (Test-ModRepoPathForm $f)) {
             $errors.Add("$at.file: '$shown' is not a repo-relative path of [A-Za-z0-9._-] segments joined by / (no segment ending in a dot, such as . or ..)"); continue
         }
         if ($f -notmatch '\.(png|jpe?g)\z') { $errors.Add("$at.file: '$shown' does not end in .png, .jpg or .jpeg"); continue }
@@ -320,20 +382,9 @@ function Test-ModScreenshotFiles {
         $ce = Test-ModCaption $cap
         if ($ce) { $errors.Add("$at.$ce"); continue }
         if (-not $Root) { continue }
-        # Walk the path below the root one segment at a time, so a link anywhere on it is seen.
-        $cur = $Root
-        $it = $null
-        $problem = $null
-        for ($k = 0; $k -lt $segs.Count; $k++) {
-            $cur = Join-Path $cur $segs[$k]
-            $it = Get-Item -LiteralPath $cur -Force -ErrorAction SilentlyContinue
-            if (-not $it) { $problem = 'is not in the repo'; break }
-            if ($it.Attributes -band [IO.FileAttributes]::ReparsePoint) { $problem = "is a link (at $(($segs[0..$k]) -join '/'))"; break }
-            if ($k -lt $segs.Count - 1 -and -not $it.PSIsContainer) { $problem = "is not in the repo ($(($segs[0..$k]) -join '/') is a file)"; break }
-        }
-        if (-not $problem -and $it.PSIsContainer) { $problem = 'is a folder, not a file' }
-        if ($problem) { $errors.Add("$at.file: '$shown' $problem"); continue }
-        $img = Get-ModImageInfo -Path $cur
+        $found = Find-ModRepoFile -Root $Root -File $f
+        if ($found.Problem) { $errors.Add("$at.file: '$shown' $($found.Problem)"); continue }
+        $img = Get-ModImageInfo -Path $found.Path
         if ($img.Error) { $errors.Add("$at.file: '$shown' $($img.Error)"); continue }
         $want = if ($ext -ceq 'png') { 'png' } else { 'jpeg' }
         if ($img.Format -cne $want) { $errors.Add("$at.file: '$shown' holds a $($img.Format.ToUpperInvariant()) image but is named .$named"); continue }
@@ -348,28 +399,60 @@ function Test-ModScreenshotFiles {
     return & $out
 }
 
+# Test-ModIconFile <mod.json icon> [-Root <repo folder>] -> @{ Error; Icon }: the mod.json form (a repo-relative path
+# with Test-ModRepoPathForm's rules, 1 to 200 characters, ending .png in any case) and, with -Root, the file: a regular
+# file under the root with no link on its path (Find-ModRepoFile), 1 to $ModIconMaxBytes bytes (checked before
+# reading), a PNG (signature + IHDR), square, $ModIconMinSize to $ModIconMaxSize pixels a side.
+# Error: "mod.json field icon: <problem>" or $null; Icon: @{ File; Width; Height; Size; Bytes } when the file passed
+# (with -Root), else $null.
+function Test-ModIconFile {
+    param([AllowNull()] [object] $Icon, [string] $Root)
+    $at = 'mod.json field icon'
+    if ($Icon -isnot [string] -or $Icon.Length -lt 1 -or $Icon.Length -gt 200) {
+        return @{ Error = "${at}: not a string of 1 to 200 characters"; Icon = $null }
+    }
+    $shown = Get-ModShownPath $Icon
+    if (-not (Test-ModRepoPathForm $Icon)) {
+        return @{ Error = "${at}: '$shown' is not a repo-relative path of [A-Za-z0-9._-] segments joined by / (no segment ending in a dot, such as . or ..)"; Icon = $null }
+    }
+    if ($Icon -notmatch '\.png\z') { return @{ Error = "${at}: '$shown' does not end in .png"; Icon = $null } }
+    if (-not $Root) { return @{ Error = $null; Icon = $null } }
+    $found = Find-ModRepoFile -Root $Root -File $Icon
+    if ($found.Problem) { return @{ Error = "${at}: '$shown' $($found.Problem)"; Icon = $null } }
+    $img = Get-ModImageInfo -Path $found.Path -MaxBytes $ModIconMaxBytes
+    if ($img.Error) { return @{ Error = "${at}: '$shown' $($img.Error)"; Icon = $null } }
+    if ($img.Format -cne 'png') { return @{ Error = "${at}: '$shown' holds a $($img.Format.ToUpperInvariant()) image but must be a PNG"; Icon = $null } }
+    if ($img.Width -ne $img.Height -or $img.Width -lt $ModIconMinSize -or $img.Width -gt $ModIconMaxSize) {
+        return @{ Error = "${at}: '$shown' is $($img.Width)x$($img.Height) pixels; a square from $($ModIconMinSize)x$ModIconMinSize to $($ModIconMaxSize)x$ModIconMaxSize allowed"; Icon = $null }
+    }
+    return @{ Error = $null; Icon = @{ File = $Icon; Width = $img.Width; Height = $img.Height; Size = $img.Size; Bytes = $img.Bytes } }
+}
+
 # Test-ModJson -Mod <parsed mod.json> -Builtins <UE4SS built-in mod names> [-TagVersion <version>] [-Root <folder>]
-#   -> @{ Errors = string[]; DependsOn = object[]; Screenshots = object[] }
+#   -> @{ Errors = string[]; DependsOn = object[]; Screenshots = object[]; Icon = hashtable or $null }
 # Every rule release.ps1 applies to a mod.json (release-process.md, mod-ids.md), in the order errors are added:
 # id, name, version and ue4ss present as non-empty strings; id through the normalizer; name; version semver (and
 # = -TagVersion when given); scope; game {version, build}; ue4ss = the pinned build; optional displayName;
 # description and categories (spec-mod-manager-v2 categories.md); optional screenshots (Test-ModScreenshotFiles; the
-# files themselves only with -Root, the folder mod.json's paths are relative to); dependsOn an array of {id, version}
+# files themselves only with -Root, the folder mod.json's paths are relative to); optional icon (Test-ModIconFile,
+# the file likewise only with -Root); dependsOn an array of {id, version}
 # where no id names a UE4SS built-in mod (matched by folder name in any case, before the normalizer, so the message
 # is specific) and every id normalizes. release.ps1 refuses on the first; a field that already failed isn't checked
 # again. DependsOn holds each entry with its id normalized (other fields kept), for the entries that passed;
-# Screenshots the checked files (Test-ModScreenshotFiles' Files, with -Root).
+# Screenshots the checked files (Test-ModScreenshotFiles' Files, with -Root); Icon the checked icon file
+# (Test-ModIconFile's Icon, with -Root), else $null.
 function Test-ModJson {
     param([AllowNull()] [object] $Mod, [AllowNull()] [AllowEmptyCollection()] [string[]] $Builtins = @(), [string] $TagVersion,
         [string] $Root)
     $errors = [Collections.Generic.List[string]]::new()
     $deps = [Collections.Generic.List[object]]::new()
     $shots = @()
+    $icon = $null
     $isObj = { param($o) $o -is [Management.Automation.PSCustomObject] }
     $has = { param($o, [string] $n) (& $isObj $o) -and $o.PSObject.Properties.Name -ccontains $n }
     if (-not (& $isObj $Mod)) {
         $errors.Add('mod.json is not a JSON object')
-        return @{ Errors = $errors.ToArray(); DependsOn = $deps.ToArray(); Screenshots = $shots }
+        return @{ Errors = $errors.ToArray(); DependsOn = $deps.ToArray(); Screenshots = $shots; Icon = $icon }
     }
     $bad = @{}
     foreach ($f in 'id', 'name', 'version', 'ue4ss') {
@@ -409,6 +492,11 @@ function Test-ModJson {
         foreach ($e in $sf.Errors) { $errors.Add($e) }
         $shots = $sf.Files
     }
+    if (& $has $Mod 'icon') {
+        $if = Test-ModIconFile $Mod.icon -Root $Root
+        if ($if.Error) { $errors.Add($if.Error) }
+        $icon = $if.Icon
+    }
     if (-not (& $has $Mod 'dependsOn') -or $Mod.dependsOn -isnot [array]) {
         $errors.Add('mod.json field dependsOn: missing or not an array')
     } else {
@@ -427,5 +515,5 @@ function Test-ModJson {
             $deps.Add([pscustomobject]$copy)
         }
     }
-    return @{ Errors = $errors.ToArray(); DependsOn = $deps.ToArray(); Screenshots = $shots }
+    return @{ Errors = $errors.ToArray(); DependsOn = $deps.ToArray(); Screenshots = $shots; Icon = $icon }
 }
