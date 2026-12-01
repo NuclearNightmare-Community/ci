@@ -1,0 +1,7 @@
+{
+  "expect": "invalid-index",
+  "signWith": "release",
+  "expectText": [
+    "revoked.json field revoked: missing or not an array"
+  ]
+}

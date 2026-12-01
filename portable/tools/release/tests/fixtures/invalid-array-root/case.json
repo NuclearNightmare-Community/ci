@@ -1,0 +1,8 @@
+{
+  "expect": "invalid-index",
+  "signWith": "release",
+  "expectText": [
+    "not a JSON object",
+    "age: unknown"
+  ]
+}

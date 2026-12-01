@@ -1,0 +1,14 @@
+{
+  "expect": "ok",
+  "signWith": "release",
+  "expectText": [
+    "signer: revoke key 'fixture-revoke'",
+    "revoked: cawaltrip.markers 0.1.0 disable: crash on map load",
+    "revoked: nuclearnightmare-community.nucleus 0.2.0 block: corrupts saves",
+    "revoked list serial 4 verified"
+  ],
+  "expectMatch": [
+    "^age: revoked list issued 2026-10-20T08:00:00Z \\(\\d+ days ago\\)$",
+    "^signer: revoke key .* for the revoked list$"
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "serial": 9,
+  "issued": "2026-10-01T12:00:00Z",
+  "game_builds": [
+    {
+      "version": "V8.1.2",
+      "build": "26193463"
+    }
+  ],
+  "packages": [
+    {
+      "id": "cawaltrip.markers",
+      "name": "Markers",
+      "kind": "mod",
+      "publisher": "cawaltrip",
+      "repo": "cawaltrip/markers",
+      "license": "MIT",
+      "nexus_url": null
+    }
+  ]
+}

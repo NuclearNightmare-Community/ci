@@ -1,0 +1,13 @@
+{
+  "note": "Tools setup-linux.ps1 downloads for the Linux jobs, each pinned by exact version and SHA-256 and verified before use. Sources: github.com releases only. minisign and lua5.4 come from the Ubuntu runner's apt (mod.yml and self-test.yml install them by package name). sha256Source says where the hash comes from.",
+  "tools": [
+    {
+      "name": "repak",
+      "version": "0.2.3",
+      "url": "https://github.com/trumank/repak/releases/download/v0.2.3/repak_cli-x86_64-unknown-linux-gnu.tar.xz",
+      "sha256": "933bdb8e26f34e8fd70ea50201efca39df041de58aa83b1cd6eb83da124a2046",
+      "sha256Source": "computed once (2026-12-01) from the release asset, and equal to the SHA-256 the release publishes for it",
+      "archiveDir": "repak_cli-x86_64-unknown-linux-gnu"
+    }
+  ]
+}

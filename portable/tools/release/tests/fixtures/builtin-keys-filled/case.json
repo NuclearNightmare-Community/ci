@@ -1,0 +1,10 @@
+{
+  "expect": "ok",
+  "signWith": "release",
+  "trust": "embedded",
+  "minisign": "path",
+  "expectText": [
+    "trust: built-in (3 keys)",
+    "signer: release key 'fixture-release'"
+  ]
+}

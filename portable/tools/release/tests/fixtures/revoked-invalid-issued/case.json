@@ -1,0 +1,8 @@
+{
+  "expect": "invalid-index",
+  "signWith": "release",
+  "expectText": [
+    "revoked.json field issued",
+    "age: revoked list unknown"
+  ]
+}

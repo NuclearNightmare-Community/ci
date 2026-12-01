@@ -1,0 +1,7 @@
+{
+  "expect": "url-not-allowed",
+  "signWith": "release",
+  "expectText": [
+    "package cawaltrip.markers version 0.1.0 icon: url is not https://github.com/<repo>/releases/download/v<version>/<file>: https://example.com/cawaltrip/markers/releases/download/v0.1.0/markers-0.1.0-icon.png"
+  ]
+}

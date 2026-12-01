@@ -1,0 +1,7 @@
+{
+  "expect": "invalid-index",
+  "signWith": "release",
+  "expectText": [
+    "field packages[cawaltrip.markers].displayName: displayName must not start or end with a space"
+  ]
+}

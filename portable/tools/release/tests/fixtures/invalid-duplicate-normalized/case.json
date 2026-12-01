@@ -1,0 +1,7 @@
+{
+  "expect": "invalid-index",
+  "signWith": "release",
+  "expectText": [
+    "duplicate package id (ids compare after normalizing: cawaltrip.markers)"
+  ]
+}

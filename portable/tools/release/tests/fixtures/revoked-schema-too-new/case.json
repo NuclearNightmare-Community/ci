@@ -1,0 +1,7 @@
+{
+  "expect": "schema-too-new",
+  "signWith": "release",
+  "expectText": [
+    "revoked.json schema 2"
+  ]
+}

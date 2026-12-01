@@ -1,0 +1,7 @@
+{
+  "expect": "invalid-index",
+  "signWith": "release",
+  "expectText": [
+    "field packages[0].id: an id needs a namespace"
+  ]
+}

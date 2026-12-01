@@ -1,0 +1,12 @@
+{
+  "expect": "ok",
+  "signWith": "release",
+  "package": {
+    "id": "cawaltrip.markers",
+    "version": "0.1.0",
+    "mutate": "none"
+  },
+  "expectText": [
+    "package: cawaltrip.markers 0.1.0 matches"
+  ]
+}

@@ -149,6 +149,22 @@ try {
         Ok ($code -eq $c.Code -and (-not $c.Want -or $out.Contains($c.Want))) "bad pin: ci-ref '$($c.Ci)' nucleus-ref '$($c.Nucleus)' -> exit $($c.Code)" $out
     }
 
+    # The Linux jobs: the Windows `check` job keeps its id, each job has its own contents: read, the two pin steps match.
+    $jobs = { param($text, $name) [regex]::Match($text, "(?ms)^  ${name}:\r?\n(.*?)(?=^  [a-z-]+:\r?$|\z)").Groups[1].Value }
+    $checkJob = & $jobs $mod 'check'
+    $linuxJob = & $jobs $mod 'linux'
+    Ok ($checkJob -match 'runs-on: windows-2025' -and $checkJob -match '- name: Check the pins' -and $checkJob -match 'ci/setup\.ps1') 'mod.yml: the Windows check job is still there'
+    Ok ($linuxJob -match 'runs-on: ubuntu-24\.04' -and $linuxJob -match 'contents: read' -and $linuxJob -notmatch 'secrets\.|pull_request_target') 'mod.yml: a linux job on ubuntu with contents: read and no secrets'
+    Ok ($linuxJob -match '(?m)^\s+sudo apt-get install -y --no-install-recommends lua5\.4$' -and $linuxJob -match 'portable-check\.ps1 -File mod/test\.ps1' -and $linuxJob -match '\./test\.ps1 -Only lua') 'mod.yml: the linux job installs lua5.4, lints test.ps1 and runs test.ps1 -Only lua'
+    Ok ($linuxJob -match "NN_NUCLEUS: .*format\('\{0\}/nucleus'" -and $linuxJob -match 'NN_CI: ''1''') 'mod.yml: the linux job sets NN_CI and a forward-slash NN_NUCLEUS'
+    $lm = [regex]::Match($linuxJob, '(?s)- name: Check the pins.*?run: \|\r?\n(.*?)\r?\n\r?\n')
+    $linuxPins = ($lm.Groups[1].Value -split '\r?\n' | ForEach-Object { $_ -replace '^ {10}', '' }) -join "`n"
+    Ok ($linuxPins -ceq $script) 'mod.yml: the linux job has the same pin check as the Windows job'
+    $st = Get-Content -LiteralPath (Join-Path $ci '.github\workflows\self-test.yml') -Raw
+    $stLinux = & $jobs $st 'linux'
+    Ok ($stLinux -match 'runs-on: ubuntu-24\.04' -and $stLinux -match 'setup-linux\.ps1' -and $stLinux -match 'working-directory: portable' -and $stLinux -match 'run-portable\.ps1' -and $stLinux -match "NN_CI: '1'") 'self-test.yml: a linux job sets up repak and lints and tests the mirror with NN_CI=1'
+    Ok ((& $jobs $st 'test') -match 'runs-on: windows-2025') 'self-test.yml: the Windows test job is still there'
+
     $lint = & $actionlint -no-color @($wf.FullName) 2>&1 | Out-String
     Ok ($LASTEXITCODE -eq 0 -and -not $lint.Trim()) 'actionlint: no findings in the workflows and the caller fixture' $lint
 
@@ -159,6 +175,34 @@ try {
     Set-Content -LiteralPath (Join-Path $sdir 'tools.json') -Value '{ "tools": [ { "name": "luacheck", "version": "1.2.0", "url": "https://example.com/luacheck.exe", "sha256": "0f1c69c4d09f1ebb4d8df14c215e4553e2e639bd4cb7bf3c639b0daa6198317b" } ] }'
     $out = & $pwsh -NoProfile -NonInteractive -File (Join-Path $sdir 'setup.ps1') 2>&1 | Out-String
     Ok ($LASTEXITCODE -eq 1 -and $out -match 'is not from lua\.org, github\.com releases or PSGallery' -and -not (Test-Path (Join-Path $sdir '.tools\luacheck'))) 'setup: a url outside the allowed sources is refused' $out
+    # setup-linux.ps1: the same refusals, and a hash mismatch installs nothing (-FromFile gives it an archive offline).
+    $ldir = Join-Path $tmp 'setup-linux'
+    New-Item -ItemType Directory -Force $ldir | Out-Null
+    Copy-Item -LiteralPath (Join-Path $ci 'setup-linux.ps1') $ldir
+    $lspec = Get-Content -LiteralPath (Join-Path $ci 'tools-linux.json') -Raw | ConvertFrom-Json
+    $lt = $lspec.tools[0]
+    Ok ($lspec.tools.Count -eq 1 -and $lt.name -ceq 'repak' -and $lt.sha256 -cmatch '^[0-9a-f]{64}$' -and $lt.version -cmatch '^\d+\.\d+\.\d+$' -and $lt.url -cmatch '^https://github\.com/[A-Za-z0-9-]+/[A-Za-z0-9._-]+/releases/download/') 'tools-linux.json: repak, exact version, SHA-256, a github.com release url'
+    $lt.url = 'https://example.com/repak.tar.xz'
+    Set-Content -LiteralPath (Join-Path $ldir 'tools-linux.json') -Value ($lspec | ConvertTo-Json -Depth 5)
+    $out = & $pwsh -NoProfile -NonInteractive -File (Join-Path $ldir 'setup-linux.ps1') 2>&1 | Out-String
+    Ok ($LASTEXITCODE -eq 1 -and $out -match 'FAIL setup: .*is not from github\.com releases' -and -not (Test-Path (Join-Path $ldir '.tools\linux\repak'))) 'setup-linux: a url outside github.com releases is refused' $out
+    $lspec = Get-Content -LiteralPath (Join-Path $ci 'tools-linux.json') -Raw | ConvertFrom-Json
+    $junk = Join-Path $tmp 'junk.tar.xz'
+    Set-Content -LiteralPath $junk -Value 'not the pinned archive'
+    Set-Content -LiteralPath (Join-Path $ldir 'tools-linux.json') -Value ($lspec | ConvertTo-Json -Depth 5)
+    $out = & $pwsh -NoProfile -NonInteractive -File (Join-Path $ldir 'setup-linux.ps1') -FromFile $junk 2>&1 | Out-String
+    Ok ($LASTEXITCODE -eq 1 -and $out -match 'FAIL setup: repak 0\.2\.3: SHA-256 [0-9a-f]{64} does not match the pinned 933bdb8e.*nothing installed' -and -not (Test-Path (Join-Path $ldir '.tools\linux\repak'))) 'setup-linux: a hash mismatch fails and installs nothing' $out
+    $lspec.tools[0].sha256 = 'XYZ'
+    Set-Content -LiteralPath (Join-Path $ldir 'tools-linux.json') -Value ($lspec | ConvertTo-Json -Depth 5)
+    $out = & $pwsh -NoProfile -NonInteractive -File (Join-Path $ldir 'setup-linux.ps1') -FromFile $junk 2>&1 | Out-String
+    Ok ($LASTEXITCODE -eq 1 -and $out -match 'FAIL setup: .*sha256 is not 64 lowercase hex digits') 'setup-linux: a malformed SHA-256 pin is refused' $out
+
+    # run-portable.ps1 finds the runners in the mirror's own list.
+    $mirror = Join-Path $ci 'portable'
+    Ok (Test-Path -LiteralPath (Join-Path $mirror 'tools\portable.txt')) 'portable: the mirror holds tools/portable.txt (run the workspace'' tools/ci/sync.ps1)'
+    $found = @(& $pwsh -NoProfile -NonInteractive -File (Join-Path $PSScriptRoot 'run-portable.ps1') -List 2>&1)
+    Ok ($found.Count -ge 10 -and $found -contains 'tools/release/tests/run-release-tests.ps1' -and $found -contains 'tools/ci/tests/run-sync-tests.ps1' -and -not ($found -match '^tools/release/tests/(temp-owner|test-image|https-fixture-server)')) 'portable: run-portable.ps1 lists the mirror''s runners and no helpers' ($found -join "`n")
+
     $spec = Get-Content -LiteralPath (Join-Path $ci 'tools.json') -Raw | ConvertFrom-Json
     Ok (@($spec.tools | Where-Object { $_.sha256 -cnotmatch '^[0-9a-f]{64}$' -or $_.version -cnotmatch '^\d+\.\d+\.\d+$' }).Count -eq 0 -and $spec.tools.Count -eq 4) 'tools.json: four tools, exact versions, SHA-256 each'
 
@@ -169,7 +213,7 @@ try {
 
     # --- this repo's own scripts pass the shared PowerShell settings ----------------------------------------------
     Import-Module (Get-ChildItem -LiteralPath (Join-Path $ci '.tools\modules\PSScriptAnalyzer') -Recurse -Filter 'PSScriptAnalyzer.psd1' | Select-Object -First 1).FullName -Force
-    $own = Get-ChildItem -LiteralPath $ci -Recurse -Include *.ps1, *.psd1 | Where-Object { $_.FullName -notmatch '\\(\.tools|\.worktrees|fixtures)\\' }
+    $own = Get-ChildItem -LiteralPath $ci -Recurse -Include *.ps1, *.psd1 | Where-Object { $_.FullName -notmatch '\\(\.tools|\.worktrees|fixtures|portable)\\' }
     $found = @(foreach ($f in $own) { Invoke-ScriptAnalyzer -Path $f.FullName -Settings (Join-Path $ci 'lint\PSScriptAnalyzerSettings.psd1') | ForEach-Object { "$($f.Name):$($_.Line):$($_.RuleName)" } })
     Ok (-not $found) "own scripts: PSScriptAnalyzer clean ($($own.Count) files)" ($found -join "`n")
 } finally {

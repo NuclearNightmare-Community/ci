@@ -1,0 +1,7 @@
+{
+  "expect": "invalid-index",
+  "signWith": "release",
+  "expectText": [
+    "field packages[cawaltrip.markers].versions[0.1.0].icon.sha256: not 64 hex digits"
+  ]
+}

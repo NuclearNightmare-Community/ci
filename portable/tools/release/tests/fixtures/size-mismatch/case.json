@@ -1,0 +1,9 @@
+{
+  "expect": "size-mismatch",
+  "signWith": "release",
+  "package": {
+    "id": "cawaltrip.markers",
+    "version": "0.1.0",
+    "mutate": "grow"
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "expect": "ok",
+  "signWith": "release",
+  "revokedSignature": "explicit",
+  "expectText": [
+    "signer: revoke key 'fixture-revoke'"
+  ]
+}

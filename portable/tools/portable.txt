@@ -1,0 +1,77 @@
+# The portable set: scripts (and their tests) that run on Windows, Linux and macOS with PowerShell 7.
+# One repo-relative path per line; '#' starts a comment. tools/portable-check.ps1 lints every file named here
+# (literal drive paths, backslash path separators, .exe tool names, Windows-only cmdlets); a line ending in
+# "# portable-ok: <reason>" is waived. List a file here only after it passes the lint; a script that cannot be
+# portable goes out with a "# out:" line saying why. Spec: _bmad-output/specs/spec-portable-tools-v1/.
+
+# --- release and catalog tools ---
+tools/release/index.ps1
+tools/release/verify.ps1
+tools/release/modid.ps1
+tools/release/release-lib.ps1
+tools/release/release.ps1
+tools/release/prepare.ps1
+tools/release/publish.ps1
+tools/release/new-keys.ps1
+tools/release/rehearse.ps1
+
+# --- release and catalog tests ---
+tools/release/tests/run-tests.ps1
+tools/release/tests/run-index-tests.ps1
+tools/release/tests/run-keys-tests.ps1
+tools/release/tests/run-modid-tests.ps1
+tools/release/tests/run-fetch-tests.ps1
+tools/release/tests/run-release-tests.ps1
+tools/release/tests/run-prepare-publish-tests.ps1
+tools/release/tests/temp-owner.ps1
+tools/release/tests/https-fixture-server.ps1
+tools/release/tests/test-image.ps1
+
+# --- CI, site and spec helpers and their tests ---
+tools/ci/pin.ps1
+tools/ci/sync.ps1
+tools/ci/publish.ps1
+tools/ci/tests/run-pin-tests.ps1
+tools/ci/tests/run-sync-tests.ps1
+tools/ci/tests/run-publish-tests.ps1
+tools/lanes/lanes-lib.ps1
+tools/lanes/guard.ps1
+tools/site/sync-fixtures.ps1
+tools/spec/story.ps1
+tools/spec/story-lib.ps1
+tools/spec/tests/run-story-tests.ps1
+
+# --- general helpers and their tests ---
+tools/wait-run.ps1
+tools/copy-mods.ps1
+tools/tests/run-copy-mods-tests.ps1
+tools/diff-dumps.ps1
+tools/diff-dumps.tests.ps1
+tools/portable-check.ps1
+tools/tests/run-portable-check-tests.ps1
+
+# --- support files the set's tests read (copied into the ci repo's portable/ mirror by tools/ci/sync.ps1; not linted) ---
+# mirror: tools/portable.txt
+# mirror: tools/release/KEYS.md
+# mirror: tools/release/tests/fixtures
+# mirror: tools/release/tests/modid-cases.json
+# mirror: base-pack/base.json
+# mirror: base-pack/Install-NNMods.ps1
+# mirror: tools/release/soft-release.ps1
+# mirror: tools/release/base-pack.ps1
+
+# --- out of the set (Windows-only; each script's first lines say so) ---
+# out: base-pack/Install-NNMods.ps1 -- the players' installer, Windows PowerShell 5.1 on a Windows game install
+# out: tools/release/base-pack.ps1 -- builds Install-NNMods.exe with the .NET SDK's csc and scans it with Windows Defender
+# out: tools/release/soft-release.ps1 -- drives the Hyper-V test VM and uses robocopy
+# out: tools/release/tests/run-base-tests.ps1 -- tests base-pack.ps1
+# out: tools/release/tests/run-install-tests.ps1 -- tests the Windows installer under Windows PowerShell 5.1 and the exe
+# out: tools/release/tests/run-soft-release-tests.ps1 -- tests soft-release.ps1
+# out: tools/vm/* -- Hyper-V VM control
+# out: tools/lanes/merge.ps1 and tools/lanes/tests/* -- merge tooling for this workspace; its tests use Windows-only paths and tools
+# out: tools/run-guard/* -- guards game test runs, which only run on Windows
+# out: tools/testpass/* -- reads the Steam and game folders of a Windows install
+# out: tools/launch.ps1, tools/update-game.ps1, tools/extract-config.ps1, tools/engine-cl.ps1 -- launch, copy or read the Windows game
+# out: tools/bp-decompile/*, tools/net-catalogue/* -- drive the Unreal editor or the game on Windows
+# out: mods/*/{deploy,run,check,build,dump}.ps1 and other tracked mod scripts -- launch or drive the game, or run Visual Studio and Unreal builds
+# out: mods/<released mod>/test.ps1 (separate repos, not in this checkout) -- the Lua half is portable, its deploy and run-guard PowerShell tests are not; CI runs it with -Only lua

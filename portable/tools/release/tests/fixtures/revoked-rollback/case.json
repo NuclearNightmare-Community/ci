@@ -1,0 +1,12 @@
+{
+  "expect": "serial-rollback",
+  "signWith": "release",
+  "stateSerial": 5,
+  "stateRevokedSerial": 5,
+  "expectState": 9,
+  "expectRevokedState": 5,
+  "expectText": [
+    "revoked list serial 4 is lower than the last accepted serial 5",
+    "state: index_serial = 9"
+  ]
+}

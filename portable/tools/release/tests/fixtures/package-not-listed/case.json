@@ -1,0 +1,9 @@
+{
+  "expect": "error",
+  "signWith": "release",
+  "package": {
+    "id": "cawaltrip.markers",
+    "version": "9.9.9",
+    "mutate": "none"
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "expect": "bad-signature",
+  "signWith": "release",
+  "sigMutate": "malformed",
+  "expectText": [
+    "signature file is malformed"
+  ]
+}

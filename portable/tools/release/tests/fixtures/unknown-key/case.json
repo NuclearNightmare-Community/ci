@@ -1,0 +1,7 @@
+{
+  "expect": "unknown-key",
+  "signWith": "stranger",
+  "expectText": [
+    "which is not a trusted release or backup key"
+  ]
+}

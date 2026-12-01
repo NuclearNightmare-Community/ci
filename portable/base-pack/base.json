@@ -1,0 +1,37 @@
+{
+  "id": "nuclearnightmare-community.base",
+  "name": "Nuclear Nightmare base pack",
+  "version": "0.8.0",
+  "repo": "NuclearNightmare-Community/base",
+  "license": "MIT",
+  "game": {
+    "version": "V8.3",
+    "build": "26967657"
+  },
+  "ue4ss": {
+    "tag": "v3.0.1-1181-g83330635",
+    "zip_sha256": "b9a166a756605b21058a64cde93bcaab1a855dba3553e5c7e6ce0fa8fdfad7b9",
+    "files": {
+      "dwmapi.dll": "93b9431a5a4f32c675d269c5da1c9b3ec6f88552ec20c282ab435f411e9271fb",
+      "ue4ss/LICENSE": "99e1d8f8b7cb68e8b2313380ae3b0c8115e39dfbc443fcf21fd67ab74ce1d57e",
+      "ue4ss/Mods/BPML_GenericFunctions/Scripts/main.lua": "df87c361cdfc231ac8017ff9b930c323fac09f436ca4c41d48e952ff4b38d38f",
+      "ue4ss/Mods/BPModLoaderMod/Scripts/main.lua": "c4d6602dc57559029e0e709650e43f33354bcb23f1a5df2ebe84d4651ebd08a3",
+      "ue4ss/Mods/BPModLoaderMod/load_order.txt": "e260b9b0d8d472ee3ebab77204c838f3d2aad8a9d5f08b9b8cb6b42b7b5418b9",
+      "ue4ss/Mods/CheatManagerEnablerMod/Scripts/main.lua": "15c7722168eb8966ed454e900e04de4b0ade42657905d8016c0e0660c119cd9e",
+      "ue4ss/Mods/ConsoleCommandsMod/Scripts/dump_object.lua": "365b7e8a803f8ae917f54f6c852854c681e388227dd1f94b0ea3f6fb938b5086",
+      "ue4ss/Mods/ConsoleCommandsMod/Scripts/main.lua": "5bf33cd4ef9f6a155fe5f7842218a6486c2c227858ffd99806e75d81d0da9f27",
+      "ue4ss/Mods/ConsoleCommandsMod/Scripts/set.lua": "876e7de49f0e30a4329c081472bc7d5e1948459c774b7abbb8be4b6323f16ec8",
+      "ue4ss/Mods/ConsoleCommandsMod/Scripts/summon_unloaded_assets.lua": "194b557404b6078767f8b57b836aa44d084cf6f3f2cbde71a6831857567f8103",
+      "ue4ss/Mods/ConsoleEnablerMod/Scripts/main.lua": "4455bf19d498b74747ea17e61e118464fa3a010b8ecfebc9c92804ecb73357ab",
+      "ue4ss/Mods/Keybinds/Scripts/main.lua": "297dd6f7f560e1cebc15cd4509ad481495d9179f5758a8034be4c417a369803a",
+      "ue4ss/Mods/LineTraceMod/Scripts/main.lua": "05c181a5cc3cb24e0bd7496d6bbc14a1111d0a1e731a2526203b41b07d972dae",
+      "ue4ss/Mods/SplitScreenMod/Scripts/main.lua": "05094ab61f016ebfcb651a0271a4c614884881b847090e6a74e6a51754e088db",
+      "ue4ss/Mods/mods.json": "b09bd14e654e5e8caa0af4348e547196bcc05ebe9d2ff183e579cccbe9c63371",
+      "ue4ss/Mods/mods.txt": "7b186575d19dbbddb7e357c6458fa5223bf1cd565cba03f52a49ddf2de3994b9",
+      "ue4ss/Mods/shared/UEHelpers/UEHelpers.lua": "7476f02eef0c87bfeab169f2ffe2e704363faeaae4bf9f1bda574b1e34f4a0e9",
+      "ue4ss/UE4SS-settings.ini": "c96a3b1ac2f29f4aca3c72198eb557075ee30fc1d1186c332a025a8d2e66bd48",
+      "ue4ss/UE4SS.dll": "ce5e3c46a920cc00b2817ac61e438c9162830290379d0b5b9c4dfc2b29459290",
+      "ue4ss/UE4SS_SDK_Backends/UE4SS.json": "6b8c1725ff59a318b812d5952f63107778b4ceb22b882b297a3666ee9e06c8ff"
+    }
+  }
+}

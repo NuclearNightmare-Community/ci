@@ -1,0 +1,9 @@
+{
+  "expect": "invalid-index",
+  "signWith": "release",
+  "stateSerial": 5,
+  "expectState": 5,
+  "expectText": [
+    "kind"
+  ]
+}

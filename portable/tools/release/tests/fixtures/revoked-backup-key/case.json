@@ -1,0 +1,8 @@
+{
+  "expect": "unknown-key",
+  "signWith": "release",
+  "revokedSignWith": "backup",
+  "expectText": [
+    "revoked list signed by backup key 'fixture-backup'; a backup key cannot sign a revoked list"
+  ]
+}

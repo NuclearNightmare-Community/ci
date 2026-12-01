@@ -1,0 +1,7 @@
+{
+  "expect": "ok",
+  "signWith": "release",
+  "expectText": [
+    "age: index issued 2099-01-01T00:00:00Z (in the future)"
+  ]
+}

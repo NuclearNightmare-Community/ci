@@ -1,0 +1,9 @@
+{
+  "expect": "error",
+  "signWith": "release",
+  "trust": "builtin",
+  "signature": "orphan",
+  "expectText": [
+    "-Signature needs -Index"
+  ]
+}

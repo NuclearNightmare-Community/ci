@@ -1,0 +1,7 @@
+{
+  "expect": "invalid-index",
+  "signWith": "release",
+  "expectText": [
+    "scope: 'all' is not one of client, host, host-plus, both"
+  ]
+}

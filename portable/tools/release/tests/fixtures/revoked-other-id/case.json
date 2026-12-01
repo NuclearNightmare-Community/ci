@@ -1,0 +1,14 @@
+{
+  "expect": "ok",
+  "signWith": "release",
+  "package": {
+    "id": "cawaltrip.markers",
+    "version": "0.1.0",
+    "mutate": "none"
+  },
+  "expectText": [
+    "revoked: cawaltrip.other 0.1.0 disable: crash on map load",
+    "package: cawaltrip.markers 0.1.0 matches",
+    "index serial 9 and revoked list serial 4 verified"
+  ]
+}

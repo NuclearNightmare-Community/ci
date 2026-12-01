@@ -1,0 +1,8 @@
+{
+  "expect": "ok",
+  "signWith": "backup",
+  "signature": "explicit",
+  "expectText": [
+    "signer: backup key 'fixture-backup'"
+  ]
+}

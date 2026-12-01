@@ -1,0 +1,8 @@
+{
+  "expect": "schema-too-new",
+  "signWith": "release",
+  "expectText": [
+    "update the manager",
+    "age: index issued"
+  ]
+}

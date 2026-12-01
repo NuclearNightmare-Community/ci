@@ -1,0 +1,10 @@
+{
+  "expect": "ok",
+  "signWith": "release",
+  "stateSerial": 7,
+  "expectState": 7,
+  "expectRevokedState": 4,
+  "expectText": [
+    "state: revoked_serial = 4"
+  ]
+}

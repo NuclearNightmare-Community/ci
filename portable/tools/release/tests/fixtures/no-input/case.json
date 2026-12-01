@@ -1,0 +1,9 @@
+{
+  "expect": "error",
+  "signWith": "release",
+  "trust": "builtin",
+  "args": "none",
+  "expectText": [
+    "pass -Index, -Revoked or both"
+  ]
+}

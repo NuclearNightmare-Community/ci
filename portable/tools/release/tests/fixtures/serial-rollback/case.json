@@ -1,0 +1,6 @@
+{
+  "expect": "serial-rollback",
+  "signWith": "release",
+  "stateSerial": 10,
+  "expectState": 10
+}

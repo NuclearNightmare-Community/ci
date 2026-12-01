@@ -1,0 +1,12 @@
+{
+  "expect": "revoked",
+  "signWith": "release",
+  "package": {
+    "id": "cawaltrip.markers",
+    "version": "0.1.0",
+    "mutate": "none"
+  },
+  "expectMatch": [
+    "^message: package cawaltrip.markers 0\\.1\\.0 is revoked \\(block\\): bad build$"
+  ]
+}
