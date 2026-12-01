@@ -21,6 +21,7 @@
                                                        Icon = <checked icon file, with -Root, or $null> }
     Get-ModImageInfo -Path <file> [-MaxBytes <n>] -> @{ Error; Format = 'png'|'jpeg'; Width; Height; Size; Bytes }
     Test-ModScreenshotFiles / Test-ModIconFile   -> the mod.json screenshots / icon form, and the files with -Root
+    Test-ModMap <mod> / Test-ModMapPackage       -> the mod.json map block (in the block below), and its credits file in the built package folder
     Test-ModRepoPathForm, Find-ModRepoFile       -> the repo-relative path rule and the link-free walk both use
     $SemverRx, $NameRx, $PinnedUe4ss             -> the mod.json rules' constants
 
@@ -209,6 +210,75 @@ function Test-ModIcon {
         return "icon.size: not an integer from 1 to $ModIconMaxBytes"
     }
     return $null
+}
+
+# Map block (spec-map-mods-v1 story 1; mod-ids.md, "map"): a mod.json "map" {level, name, credits} makes the mod a map.
+#   Test-ModMap $mod  -> string[] of messages ("mod.json field map...", none when the block is good), checking the
+#                        parsed mod.json's own fields: map is an object; level is /Game/Mods/<Name>/<path> with <Name>
+#                        the mod's name (case-sensitive) and every segment [A-Za-z0-9_]+ (1 to 200 characters, so no
+#                        .. and no other folder); name follows displayName's rules; credits is a path inside the
+#                        package folder Mods/<Name>/ (/ separators, segments [A-Za-z0-9._-]+ not ending in a dot, at
+#                        most 200 characters, ending .md or .txt in any case); scope is both; categories has maps.
+#                        The credits file itself is checked by the caller (Test-ModMapPackage). Text from a package
+#                        is untrusted: nothing here turns it into a path or a travel URL.
+$ModMapCreditsMaxBytes = 65536
+function Test-ModMap {
+    param([AllowNull()] [object] $Mod)
+    $errs = New-Object Collections.Generic.List[string]
+    $at = 'mod.json field map'
+    $has = { param($o, [string] $n) ($o -is [Management.Automation.PSCustomObject]) -and (@($o.PSObject.Properties | ForEach-Object { $_.Name }) -ccontains $n) }
+    if (-not (& $has $Mod 'map')) { $errs.Add("${at}: missing"); return $errs.ToArray() }
+    $map = $Mod.map
+    $nm = ''
+    if ((& $has $Mod 'name') -and $Mod.name -is [string]) { $nm = [string] $Mod.name }
+    if ($map -isnot [Management.Automation.PSCustomObject]) { $errs.Add("${at}: not an object {level, name, credits}"); return $errs.ToArray() }
+    # level
+    $lv = $null
+    if (& $has $map 'level') { $lv = $map.level }
+    if ($lv -isnot [string] -or $lv.Length -lt 1 -or $lv.Length -gt 200) {
+        $errs.Add("${at}.level: missing or not a string of 1 to 200 characters")
+    } else {
+        $shown = $lv
+        if ($shown.Length -gt 60) { $shown = $shown.Substring(0, 60) + '...' }
+        $segs = $lv.Split('/')
+        $ok = $segs.Count -ge 5 -and $segs[0] -ceq '' -and $segs[1] -ceq 'Game' -and $segs[2] -ceq 'Mods' -and $nm.Length -gt 0 -and $segs[3] -ceq $nm
+        for ($i = 3; $ok -and $i -lt $segs.Count; $i++) { if ($segs[$i] -cnotmatch '\A[A-Za-z0-9_]+\z') { $ok = $false } }
+        if (-not $ok) {
+            $errs.Add("${at}.level: '$shown' is not /Game/Mods/<Name>/<path> (the mod's own name '$nm', then one or more segments of [A-Za-z0-9_] joined by /)")
+        }
+    }
+    # name
+    $mn = $null
+    if (& $has $map 'name') { $mn = $map.name }
+    $de = Test-ModDisplayName $mn
+    if ($de) { $errs.Add("${at}.name: " + ($de -creplace '\AdisplayName', 'name')) }
+    # credits
+    $cr = $null
+    if (& $has $map 'credits') { $cr = $map.credits }
+    if ($cr -isnot [string] -or $cr.Length -lt 1 -or $cr.Length -gt 200) {
+        $errs.Add("${at}.credits: missing or not a string of 1 to 200 characters")
+    } else {
+        $shown = $cr
+        if ($shown.Length -gt 60) { $shown = $shown.Substring(0, 60) + '...' }
+        $badSeg = @($cr.Split('/') | Where-Object { $_ -cnotmatch '\A[A-Za-z0-9._-]+\z' -or $_.EndsWith('.') })
+        if ($badSeg.Count) {
+            $errs.Add("${at}.credits: '$shown' is not a path of [A-Za-z0-9._-] segments joined by / (no segment ending in a dot, such as . or ..)")
+        } elseif ($cr -cnotmatch '(?i)\.(md|txt)\z') {
+            $errs.Add("${at}.credits: '$shown' does not end in .md or .txt")
+        }
+    }
+    # scope and categories
+    $sc = $null
+    if (& $has $Mod 'scope') { $sc = $Mod.scope }
+    if ($sc -cne 'both') {
+        $s2 = if ($sc -is [string]) { $sc } else { '' }
+        if ($s2.Length -gt 40) { $s2 = $s2.Substring(0, 40) + '...' }
+        $errs.Add("${at}: a map needs scope both (has '$s2')")
+    }
+    $cats = $null
+    if (& $has $Mod 'categories') { $cats = $Mod.categories }
+    if ($cats -isnot [array] -or -not ($cats -ccontains 'maps')) { $errs.Add("${at}: a map needs the maps category") }
+    return $errs.ToArray()
 }
 # END modid
 
@@ -428,6 +498,22 @@ function Test-ModIconFile {
     return @{ Error = $null; Icon = @{ File = $Icon; Width = $img.Width; Height = $img.Height; Size = $img.Size; Bytes = $img.Bytes } }
 }
 
+# Test-ModMapPackage -Mod <parsed mod.json with a map block> -PackageDir <the built Mods/<Name>/ folder> -> string[]
+# of messages, none when the credits file is good: map.credits names a regular file inside the folder with no link on
+# its path (Find-ModRepoFile), 1 to $ModMapCreditsMaxBytes bytes. Run it after Test-ModMap passed (the path form is
+# assumed); the folder is the package's, since credits live in the package, not the repo (so Mod Manager shows them offline).
+function Test-ModMapPackage {
+    param([AllowNull()] [object] $Mod, [Parameter(Mandatory)] [string] $PackageDir)
+    $cr = $Mod.map.credits
+    $shown = Get-ModShownPath $cr
+    $at = "mod.json field map.credits: '$shown'"
+    $found = Find-ModRepoFile -Root $PackageDir -File $cr
+    if ($found.Problem) { return @("$at $($found.Problem); credits live in the package folder Mods/$($Mod.name)/") }
+    $len = (Get-Item -LiteralPath $found.Path -Force).Length
+    if ($len -lt 1 -or $len -gt $ModMapCreditsMaxBytes) { return @("$at must be 1 to $ModMapCreditsMaxBytes bytes (has $len)") }
+    return @()
+}
+
 # Test-ModJson -Mod <parsed mod.json> -Builtins <UE4SS built-in mod names> [-TagVersion <version>] [-Root <folder>]
 #   -> @{ Errors = string[]; DependsOn = object[]; Screenshots = object[]; Icon = hashtable or $null }
 # Every rule release.ps1 applies to a mod.json (release-process.md, mod-ids.md), in the order errors are added:
@@ -496,6 +582,9 @@ function Test-ModJson {
         $if = Test-ModIconFile $Mod.icon -Root $Root
         if ($if.Error) { $errors.Add($if.Error) }
         $icon = $if.Icon
+    }
+    if (& $has $Mod 'map') {
+        foreach ($e in @(Test-ModMap $Mod)) { $errors.Add($e) }
     }
     if (-not (& $has $Mod 'dependsOn') -or $Mod.dependsOn -isnot [array]) {
         $errors.Add('mod.json field dependsOn: missing or not an array')
