@@ -155,7 +155,7 @@ try {
     $linuxJob = & $jobs $mod 'linux'
     Ok ($checkJob -match 'runs-on: windows-2025' -and $checkJob -match '- name: Check the pins' -and $checkJob -match 'ci/setup\.ps1') 'mod.yml: the Windows check job is still there'
     Ok ($linuxJob -match 'runs-on: ubuntu-24\.04' -and $linuxJob -match 'contents: read' -and $linuxJob -notmatch 'secrets\.|pull_request_target') 'mod.yml: a linux job on ubuntu with contents: read and no secrets'
-    Ok ($linuxJob -match '(?m)^\s+sudo apt-get install -y --no-install-recommends lua5\.4$' -and $linuxJob -match 'portable-check\.ps1 -File mod/test\.ps1' -and $linuxJob -match '\./test\.ps1 -Only lua') 'mod.yml: the linux job installs lua5.4, lints test.ps1 and runs test.ps1 -Only lua'
+    Ok ($linuxJob -match '(?m)^\s+sudo apt-get install -y --no-install-recommends lua5\.4\r?$' -and $linuxJob -match 'portable-check\.ps1 -File mod/test\.ps1' -and $linuxJob -match '\./test\.ps1 -Only lua') 'mod.yml: the linux job installs lua5.4, lints test.ps1 and runs test.ps1 -Only lua'
     Ok ($linuxJob -match "NN_NUCLEUS: .*format\('\{0\}/nucleus'" -and $linuxJob -match 'NN_CI: ''1''') 'mod.yml: the linux job sets NN_CI and a forward-slash NN_NUCLEUS'
     $lm = [regex]::Match($linuxJob, '(?s)- name: Check the pins.*?run: \|\r?\n(.*?)\r?\n\r?\n')
     $linuxPins = ($lm.Groups[1].Value -split '\r?\n' | ForEach-Object { $_ -replace '^ {10}', '' }) -join "`n"
