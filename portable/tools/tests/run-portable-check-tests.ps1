@@ -118,7 +118,7 @@ try {
     }
     Case 'every file outside the set that a header names is labelled Windows-only' {
         param($p)
-        if ($env:NN_CI -eq '1') { Write-Host 'SKIP (CI): scans the whole workspace''s tools/ folder, of which the mirror holds only the set'; return }
+        if ($env:NN_CI -eq '1' -and -not (Test-Path -LiteralPath (Join-Path $workspace 'AGENTS.md'))) { Write-Host 'SKIP (CI): scans the whole workspace''s tools/ folder, of which the mirror holds only the set'; return }
         $set = @((Run-Check @('-Root', $workspace, '-List')).Out)
         $root = Join-Path $workspace 'tools'
         foreach ($f in Get-ChildItem -LiteralPath $root -Recurse -File -Filter *.ps1) {

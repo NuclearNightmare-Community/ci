@@ -90,7 +90,22 @@ try {
     [IO.File]::WriteAllText((Join-Path $mirror 'stale.txt'), "old`n")
     $null = Sync $ci @('-Check')
     Ok ((Test-Path -LiteralPath (Join-Path $mirror 'stale.txt')) -and @(Get-ChildItem -LiteralPath $ci -Recurse -File -Force).Count -eq $before + 1) '-Check removes nothing' $null
-} finally {
+    # Refused mirror lines: a fixture workspace with its own portable.txt; sync exits non-zero and writes nothing.
+    $fx = Join-Path $tmp 'fx'
+    foreach ($d in 'tools/ci', 'tools/release/tests', 'base-pack') { New-Item -ItemType Directory -Force (Join-Path $fx $d) | Out-Null }
+    Copy-Item -LiteralPath $sync -Destination (Join-Path $fx 'tools/ci/sync.ps1')
+    Set-Content -LiteralPath (Join-Path $fx 'tools/release/modid.ps1') -Value 'function Get-Ue4ssBuiltinMods([string] $BaseJson) { @("Keybinds") }'
+    Set-Content -LiteralPath (Join-Path $fx 'tools/release/tests/modid-cases.json') -Value '[]'
+    Set-Content -LiteralPath (Join-Path $fx 'base-pack/base.json') -Value '{}'
+    $fxSync = Join-Path $fx 'tools/ci/sync.ps1'
+    foreach ($bad in '# mirror: ../x', '# mirror: /etc/passwd', '# mirror: C:/x/y', '# mirror: a\b', '# mirror: no-such-file.txt', '# mirror: a b') {
+        Set-Content -LiteralPath (Join-Path $fx 'tools/portable.txt') -Value @('tools/portable.txt', $bad)
+        $fci = Join-Path $tmp 'fci'
+        if (Test-Path -LiteralPath $fci) { Remove-Item -LiteralPath $fci -Recurse -Force }
+        New-Item -ItemType Directory -Force $fci | Out-Null
+        $out = & $pwsh -NoProfile -NonInteractive -File $fxSync -Ci $fci 2>&1 | Out-String
+        Ok ($LASTEXITCODE -ne 0 -and -not (Test-Path -LiteralPath (Join-Path $fci 'portable')) -and -not (Test-Path -LiteralPath (Join-Path $fci 'modid.ps1'))) "refused: '$bad' exits non-zero and writes nothing" $out
+    }} finally {
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 }
 
