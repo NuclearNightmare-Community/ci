@@ -164,9 +164,11 @@ try {
     }
     if ($GitHubRepo -and $GitHubRepo -cnotmatch $RepoRx) { Refuse "-GitHubRepo '$GitHubRepo' is not <owner>/<name>" }
 
-    # The main checkout of the workspace (build/rel lives there); a workspace that is no git repo (the CI mirror) is its own.
-    $wt = Invoke-Git $workspace @('worktree', 'list', '--porcelain') '' -Soft
-    $mainRoot = if ($wt) { $wt[0] -replace '^worktree ', '' } else { $workspace }
+    # The main checkout of the workspace (build/rel lives there). Only a workspace with no .git at all (the CI mirror
+    # outside a repo) is its own main; in a real repo a failing git is a refusal.
+    if (Test-Path -LiteralPath (Join-Path $workspace '.git')) {
+        $mainRoot = (Invoke-Git $workspace @('worktree', 'list', '--porcelain') "git worktree list failed in $workspace")[0] -replace '^worktree ', ''
+    } else { $mainRoot = $workspace }
     $mainRoot = [IO.Path]::GetFullPath($mainRoot)
     if ($WorkDir) {
         $work = FullPath $WorkDir

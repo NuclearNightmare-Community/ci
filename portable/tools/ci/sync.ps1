@@ -57,7 +57,9 @@ function Get-MirrorFiles {
     $list = Join-Path $workspace 'tools/portable.txt'
     $paths = foreach ($l in Get-Content -LiteralPath $list) {
         $t = $l.Trim()
-        if ($t -match '^#\s*mirror:\s*(\S+)\s*$') { $Matches[1] } elseif ($t -and -not $t.StartsWith('#')) { $t }
+        if ($t -match '^#\s*mirror:\s*(\S+)\s*$') { $Matches[1] }
+        elseif ($t -match '^#\s*mirror:') { throw "tools/portable.txt: malformed '# mirror:' line (one path, no spaces): $t" }
+        elseif ($t -and -not $t.StartsWith('#')) { $t }
     }
     $files = foreach ($rel in ($paths | Sort-Object -Unique -CaseSensitive)) {
         if ($rel -match '^(/|[A-Za-z]:)|(^|/)\.\.(/|$)|\\') { throw "tools/portable.txt: '$rel' is not a repo-relative path with forward slashes" }
@@ -83,7 +85,7 @@ function Test-SameFile([string] $a, [string] $b) {
 # Writes (or with -Check only compares) ci/portable/; returns the paths that drifted.
 function Sync-Mirror {
     $root = Join-Path $Ci 'portable'
-    $want = Get-MirrorFiles
+    $want = $script:MirrorFiles
     $have = if (Test-Path -LiteralPath $root -PathType Container) {
         @(Get-ChildItem -LiteralPath $root -Recurse -File -Force | ForEach-Object { [IO.Path]::GetRelativePath($root, $_.FullName) -replace '\\', '/' })
     } else { @() }
@@ -111,6 +113,8 @@ function Sync-Mirror {
     $bad
 }
 
+# Read (and so validated) before anything is written, so a bad portable.txt leaves the ci folder untouched.
+$script:MirrorFiles = Get-MirrorFiles
 $drift = @()
 foreach ($c in $copies) {
     $dest = Join-Path $Ci $c.Name
