@@ -1,0 +1,11 @@
+{
+  "expect": "unknown-key",
+  "signWith": "release",
+  "revokedSignWith": "release",
+  "rejected": "revoked",
+  "expectText": [
+    "revoked list signed by release key 'fixture-release'",
+    "a release key cannot sign a revoked list",
+    "age: index issued"
+  ]
+}

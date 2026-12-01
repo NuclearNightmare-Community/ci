@@ -1,0 +1,9 @@
+{
+  "expect": "error",
+  "signWith": "release",
+  "stateSerial": "abc",
+  "expectState": "abc",
+  "expectText": [
+    "state file has no valid index_serial"
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "expect": "error",
+  "signWith": "release",
+  "stateRevokedSerial": -1,
+  "expectRevokedState": -1,
+  "expectText": [
+    "state file has no valid revoked_serial"
+  ]
+}

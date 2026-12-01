@@ -19,6 +19,15 @@ Both linters skip the folders `build`, `.worktrees`, `unreal`, `native`, `ue4ss-
 
 The workflow sets `NN_CI=1`. A mod's unit tests that need the maintainer's workspace (the run-guard tests, Custom Game Settings' VM runner test) print `SKIP (CI): <reason>` and pass only then. It also sets `NN_MODID_CASES` (the shared id cases in this repo) and, with `nucleus-ref`, `NN_NUCLEUS` (a Nucleus checkout for mods whose tests load core's Lua; the Mod Manager).
 
+### The Linux jobs
+
+Both are on `ubuntu-24.04` with PowerShell 7 and prove that the portable set (the maintainer's `tools/portable.txt`) and the mods' Lua tests run off Windows.
+
+- `ci / linux` (in `mod.yml`, next to `ci / check`): installs `lua5.4` from apt, lints the repo's `test.ps1` with `portable/tools/portable-check.ps1 -File mod/test.ps1` (literal drive paths, backslash separators, `.exe` names, Windows-only cmdlets), then runs `./test.ps1 -Only lua` with `NN_CI=1`. A repo without `test.ps1` fails. Its deploy and run-guard PowerShell tests stay with the Windows job.
+- `self-test / linux` (in `self-test.yml`): installs `minisign` and `lua5.4` from apt and repak with `setup-linux.ps1`, lints the mirror and runs every test runner in it (`tests/run-portable.ps1`) with `NN_CI=1`. Cases that need the maintainer's private workspace print `SKIP (CI): <reason>` and pass only under `NN_CI=1`.
+
+`portable/` is a generated mirror of the portable set and the support files its tests read (`# mirror:` lines in `tools/portable.txt`), at the same relative paths. Never edit it here: the workspace's `tools/ci/sync.ps1` writes it (removing files no longer listed), and `sync.ps1 -Check` names every drifted or extra file.
+
 What CI doesn't run: game, VM or two-player runs, Nucleus's C++ build and Blueprint cook, `build.ps1`, `release.ps1`, signing. A tag push only checks tag = version; CI never builds or attaches release zips. The catalog's SHA-256 comes from the zip the maintainer's `release.ps1` builds, and a CI-built zip could differ (deflate output differs between .NET runtimes, and line endings follow `core.autocrlf`), so a second builder would make the verifier reject downloads.
 
 ## Files
@@ -32,7 +41,11 @@ What CI doesn't run: game, VM or two-player runs, Nucleus's C++ build and Bluepr
 | `tools.json` | Lua 5.4.7 (lua.org), luacheck 1.2.0 (`luacheck.exe`, lunarmodules/luacheck releases), PSScriptAnalyzer 1.24.0 (PSGallery), actionlint 1.7.7 (rhysd/actionlint releases), each by exact version and SHA-256, with where the hash came from. |
 | `lint/` | The shared luacheck and PSScriptAnalyzer settings. |
 | `modid.ps1`, `modid-cases.json`, `ue4ss-builtins.json` | Generated copies of the maintainer's canonical id normalizer and `mod.json` rules, its shared id cases, and the UE4SS built-in mod names. Never edit them here: the maintainer's workspace writes them with `tools/ci/sync.ps1`, and its id tests fail when they drift. |
-| `tests/run-tests.ps1` | The self-test: `check.ps1` against fixture repos (clean; each broken `mod.json` field; a failing test; Lua and PowerShell lint errors; tag match and mismatch), the workflows' SHA pins, the bad-pin step, actionlint, and lint of this repo's own scripts. |
+| `.github/workflows/mod.yml` (job `linux`) | The Linux job of the reusable workflow, described above. |
+| `setup-linux.ps1`, `tools-linux.json` | Downloads repak 0.2.3 (`repak_cli-x86_64-unknown-linux-gnu.tar.xz` from the trumank/repak release), verifies its SHA-256 before extracting, and puts it on `PATH` through `$GITHUB_PATH`. `-FromFile` verifies and installs an archive already on disk. A mismatch prints `FAIL setup: ...` and installs nothing. |
+| `portable/` | The generated mirror of the portable set (see above). Never edit it here. |
+| `tests/run-portable.ps1` | Runs each test runner listed in the mirror's `tools/portable.txt` under `NN_CI=1`; one PASS or FAIL line each. |
+| `tests/run-tests.ps1` | The self-test: `check.ps1` against fixture repos (clean; each broken `mod.json` field; a failing test; Lua and PowerShell lint errors; tag match and mismatch), the workflows' SHA pins, the bad-pin step, actionlint, lint of this repo's own scripts, the Linux jobs' shape (ubuntu, `contents: read`, no secrets, the same pin check) and the `setup-linux.ps1` refusals (a url outside github.com releases, a hash mismatch installs nothing). |
 
 ## Local use
 
@@ -78,7 +91,8 @@ Nothing here has been pushed. In this order:
 2. Create the mod repos that don't exist on GitHub yet (`NuclearNightmare-Community/<repo name>`; at present `imposter-panel-fix` and `random-mode`, the two without an `origin` remote; `nucleus`, `waypoints`, `hud-clock`, `custom-game-settings` (after the maintainer's rename on GitHub), `whistle-mute` and `mod-manager` already exist), then push each mod repo's `main`. Push `nucleus` before `mod-manager`, and push Nucleus's tag named by the Mod Manager's `nucleus-ref`. Every push runs the check; confirm it passes.
 3. In each mod repo, add a ruleset on `main` that requires the status check `ci / check` (and blocks force pushes and deletion).
 4. In the organization's Actions settings, allow only actions from the organization plus `actions/checkout`, and require full-length commit SHAs for actions if offered.
-5. After any change here: merge it to `main`, push, then run `tools/ci/pin.ps1` in the workspace and commit and push each mod repo's `ci.yml`.
+5. After any change here: merge it to `main`, push, then run `tools/ci/pin.ps1` in the workspace and commit and push each mod repo's `ci.yml`. The workspace's `tools/ci/publish.ps1` does the sync, the push, the pins and the wait for each repo's run in one go. After a change to the portable set, run `tools/ci/sync.ps1` first so `portable/` follows it.
+6. The Linux jobs need nothing beyond what `ubuntu-24.04` provides (PowerShell 7, apt). Once pushed, confirm `self-test / linux` is green: it is the only proof that the portable set runs on Linux.
 
 ## License
 

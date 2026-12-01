@@ -26,3 +26,36 @@ jobs:
       - name: Self-test
         shell: pwsh
         run: ./tests/run-tests.ps1
+
+  # The portable mirror (portable/, written by the workspace's tools/ci/sync.ps1) on Linux: the lint, then every
+  # portable test runner with NN_CI=1; workspace-only cases print SKIP (CI). Also runs the Linux setup refusals.
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install minisign and lua5.4
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends minisign lua5.4
+
+      - name: Set up repak
+        shell: pwsh
+        run: ./setup-linux.ps1
+
+      - name: Lint the mirror
+        shell: pwsh
+        working-directory: portable
+        run: ./tools/portable-check.ps1
+
+      - name: Test the mirror
+        shell: pwsh
+        working-directory: portable
+        env:
+          NN_CI: '1'
+        run: ../tests/run-portable.ps1

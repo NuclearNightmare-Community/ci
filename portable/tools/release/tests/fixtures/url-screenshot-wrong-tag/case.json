@@ -1,0 +1,7 @@
+{
+  "expect": "url-not-allowed",
+  "signWith": "release",
+  "expectText": [
+    "package cawaltrip.markers version 0.1.0 screenshots[0]: url tag v0.0.9 is not v0.1.0"
+  ]
+}

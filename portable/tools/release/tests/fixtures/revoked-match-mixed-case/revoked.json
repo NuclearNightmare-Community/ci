@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "serial": 4,
+  "issued": "2026-10-20T08:00:00Z",
+  "revoked": [
+    {
+      "id": "CawalTrip.Markers",
+      "version": "0.1.0",
+      "sha256": "{{SHA256}}",
+      "reason": "crash on map load",
+      "action": "disable"
+    },
+    {
+      "id": "nuclearnightmare-community.nucleus",
+      "version": "0.2.0",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "reason": "corrupts saves",
+      "action": "block"
+    }
+  ]
+}

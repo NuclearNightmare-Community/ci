@@ -1,0 +1,8 @@
+{
+  "expect": "unknown-key",
+  "signWith": "release",
+  "revokedSignWith": "stranger",
+  "expectText": [
+    "which is not a trusted revoke key"
+  ]
+}

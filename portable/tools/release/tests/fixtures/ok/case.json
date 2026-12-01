@@ -1,0 +1,16 @@
+{
+  "expect": "ok",
+  "signWith": "release",
+  "package": {
+    "id": "cawaltrip.markers",
+    "version": "0.1.0",
+    "mutate": "none"
+  },
+  "expectText": [
+    "age: index issued 2026-10-01T12:00:00Z (",
+    "package: cawaltrip.markers 0.1.0 matches"
+  ],
+  "expectMatch": [
+    "^age: index issued 2026-10-01T12:00:00Z \\(\\d+ days ago\\)$"
+  ]
+}

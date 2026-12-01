@@ -1,0 +1,13 @@
+{
+  "expect": "error",
+  "signWith": "release",
+  "trust": "builtin",
+  "package": {
+    "id": "cawaltrip.markers",
+    "version": "0.1.0",
+    "mutate": "none"
+  },
+  "expectText": [
+    "need -Index"
+  ]
+}

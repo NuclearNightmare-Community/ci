@@ -1,0 +1,7 @@
+{
+  "expect": "invalid-index",
+  "signWith": "release",
+  "expectText": [
+    "field packages[cawaltrip.markers].versions[0.1.0].screenshots[0].caption: must be 1 to 80 characters (has 81)"
+  ]
+}

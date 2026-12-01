@@ -1,0 +1,7 @@
+{
+  "expect": "invalid-index",
+  "signWith": "release",
+  "expectText": [
+    "field packages[cawaltrip.markers].categories[1]: 'fun' is not one of gameplay, content,"
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "expect": "invalid-index",
+  "signWith": "release",
+  "expectText": [
+    "field packages[cawaltrip.markers].categories: must list 1 to 3 categories (has 4)"
+  ]
+}

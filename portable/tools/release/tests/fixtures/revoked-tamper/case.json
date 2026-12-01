@@ -1,0 +1,10 @@
+{
+  "expect": "bad-signature",
+  "signWith": "release",
+  "revokedTamper": true,
+  "rejected": "revoked",
+  "expectText": [
+    "signature does not verify against the revoked list",
+    "signer: release key"
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "expect": "error",
+  "signWith": "release",
+  "trust": "duplicate",
+  "expectText": [
+    "listed more than once"
+  ]
+}

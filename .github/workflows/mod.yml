@@ -73,3 +73,63 @@ jobs:
           $checkArgs = @{ Repo = 'mod' }
           if ($env:TAG) { $checkArgs.Tag = $env:TAG }
           ./ci/check.ps1 @checkArgs
+
+  # The portable half of the mod's tests on Linux (portable-tools story 2): the mod's test.ps1 is linted for Windows
+  # habits (ci/portable/tools/portable-check.ps1, from the synced mirror) and its Lua unit tests run under lua5.4.
+  # Its deploy and run-guard PowerShell tests are Windows-only and stay with the `check` job.
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Check the pins
+        shell: pwsh
+        env:
+          CI_REF: ${{ inputs.ci-ref }}
+          NUCLEUS_REF: ${{ inputs.nucleus-ref }}
+        run: |
+          $bad = @()
+          if ($env:CI_REF -cnotmatch '\A[0-9a-f]{40}\z') { $bad += "input ci-ref must be a full 40-hex ci commit SHA (got '$env:CI_REF')" }
+          if ($env:NUCLEUS_REF -and $env:NUCLEUS_REF -cnotmatch '\A(v[0-9A-Za-z.+-]{1,64}|[0-9a-f]{40})\z') { $bad += "input nucleus-ref must be '', a v* tag or a 40-hex commit SHA (got '$env:NUCLEUS_REF')" }
+          foreach ($b in $bad) { Write-Output "::error::$b" }
+          if ($bad) { exit 1 }
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: mod
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: NuclearNightmare-Community/ci
+          ref: ${{ inputs.ci-ref }}
+          path: ci
+          persist-credentials: false
+
+      - if: inputs.nucleus-ref != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: NuclearNightmare-Community/nucleus
+          ref: ${{ inputs.nucleus-ref }}
+          path: nucleus
+          persist-credentials: false
+
+      - name: Install lua5.4
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends lua5.4
+
+      - name: Test the mod
+        shell: pwsh
+        env:
+          NN_CI: '1'
+          NN_NUCLEUS: ${{ inputs.nucleus-ref != '' && format('{0}/nucleus', github.workspace) || '' }}
+          NN_MODID_CASES: ${{ github.workspace }}/ci/modid-cases.json
+        run: |
+          if (-not (Test-Path -LiteralPath mod/test.ps1 -PathType Leaf)) { Write-Output '::error::no test.ps1 at the repo root'; exit 1 }
+          ./ci/portable/tools/portable-check.ps1 -File mod/test.ps1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Set-Location mod
+          ./test.ps1 -Only lua
+          if ($LASTEXITCODE -ne 0) { exit 1 }

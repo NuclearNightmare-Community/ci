@@ -1,0 +1,9 @@
+{
+  "expect": "error",
+  "signWith": "release",
+  "trust": "builtin",
+  "revokedSignature": "orphan",
+  "expectText": [
+    "-RevokedSignature needs -Revoked"
+  ]
+}

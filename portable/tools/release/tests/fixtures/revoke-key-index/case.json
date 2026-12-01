@@ -1,0 +1,7 @@
+{
+  "expect": "unknown-key",
+  "signWith": "revoke",
+  "expectText": [
+    "revoke key cannot sign an index"
+  ]
+}

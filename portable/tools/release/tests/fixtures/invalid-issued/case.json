@@ -1,0 +1,8 @@
+{
+  "expect": "invalid-index",
+  "signWith": "release",
+  "expectText": [
+    "field issued",
+    "age: unknown"
+  ]
+}

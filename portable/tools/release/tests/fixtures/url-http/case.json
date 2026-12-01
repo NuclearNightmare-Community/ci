@@ -1,0 +1,10 @@
+{
+  "expect": "url-not-allowed",
+  "signWith": "release",
+  "stateSerial": 5,
+  "expectState": 5,
+  "expectText": [
+    "package cawaltrip.markers version 0.1.0",
+    "url is not https://github.com/"
+  ]
+}

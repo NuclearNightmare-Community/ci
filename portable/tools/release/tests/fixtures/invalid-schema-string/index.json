@@ -1,0 +1,41 @@
+{
+  "schema": "1",
+  "serial": 9,
+  "issued": "2026-10-01T12:00:00Z",
+  "game_builds": [
+    {
+      "version": "V8.1.2",
+      "build": "26193463"
+    }
+  ],
+  "packages": [
+    {
+      "id": "cawaltrip.markers",
+      "name": "Markers",
+      "kind": "mod",
+      "publisher": "cawaltrip",
+      "repo": "cawaltrip/markers",
+      "license": "MIT",
+      "nexus_url": null,
+      "versions": [
+        {
+          "version": "0.1.0",
+          "scope": "client",
+          "game": {
+            "version": "V8.1.2",
+            "build": "26193463"
+          },
+          "ue4ss": "v3.0.1-1181-g83330635",
+          "dependsOn": [],
+          "url": "https://github.com/cawaltrip/markers/releases/download/v0.1.0/markers-0.1.0.zip",
+          "sha256": "{{SHA256}}",
+          "size": {{SIZE}},
+          "published": "2026-10-01T11:40:00Z",
+          "installable_after": "2026-10-01T11:40:00Z",
+          "changelog_url": "https://github.com/cawaltrip/markers/releases/tag/v0.1.0",
+          "attestation": null
+        }
+      ]
+    }
+  ]
+}

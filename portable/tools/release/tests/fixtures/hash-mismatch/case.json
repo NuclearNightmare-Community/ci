@@ -1,0 +1,11 @@
+{
+  "expect": "hash-mismatch",
+  "signWith": "release",
+  "stateSerial": 5,
+  "expectState": 9,
+  "package": {
+    "id": "cawaltrip.markers",
+    "version": "0.1.0",
+    "mutate": "byte"
+  }
+}

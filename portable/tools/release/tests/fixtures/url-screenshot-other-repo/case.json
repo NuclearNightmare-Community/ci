@@ -1,0 +1,7 @@
+{
+  "expect": "url-not-allowed",
+  "signWith": "release",
+  "expectText": [
+    "package cawaltrip.markers version 0.1.0 screenshots[0]: url repo someone/markers is not the package repo cawaltrip/markers"
+  ]
+}

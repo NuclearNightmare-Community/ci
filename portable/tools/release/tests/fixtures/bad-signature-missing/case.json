@@ -1,0 +1,8 @@
+{
+  "expect": "bad-signature",
+  "signWith": "release",
+  "sigMutate": "delete",
+  "expectText": [
+    "signature file not found"
+  ]
+}

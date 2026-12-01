@@ -1,0 +1,8 @@
+{
+  "expect": "unknown-key",
+  "signWith": "release",
+  "trust": "builtin",
+  "expectText": [
+    "trust: built-in (3 keys)"
+  ]
+}

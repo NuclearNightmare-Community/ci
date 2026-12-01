@@ -1,0 +1,8 @@
+{
+  "expect": "bad-signature",
+  "signWith": "release",
+  "tamper": true,
+  "expectText": [
+    "signature does not verify against the index"
+  ]
+}

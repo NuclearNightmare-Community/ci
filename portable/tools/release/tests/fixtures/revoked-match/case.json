@@ -1,0 +1,20 @@
+{
+  "expect": "revoked",
+  "signWith": "release",
+  "stateSerial": 5,
+  "expectState": 9,
+  "expectRevokedState": 4,
+  "package": {
+    "id": "cawaltrip.markers",
+    "version": "0.1.0",
+    "mutate": "none"
+  },
+  "expectText": [
+    "package: cawaltrip.markers 0.1.0 matches",
+    "age: index issued",
+    "age: revoked list issued"
+  ],
+  "expectMatch": [
+    "^message: package cawaltrip.markers 0\\.1\\.0 is revoked \\(disable\\): crash on map load$"
+  ]
+}
