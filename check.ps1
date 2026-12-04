@@ -3,15 +3,18 @@
 .SYNOPSIS
   Checks one mod repo the way CI does: mod.json, luacheck, PSScriptAnalyzer, then the repo's own test.ps1.
 .DESCRIPTION
-  check.ps1 -Repo <mod repo> [-Tag v<version>] runs four steps; every step runs even when an earlier one failed:
+  check.ps1 -Repo <mod repo> [-Tag v<version>] runs five steps; every step runs even when an earlier one failed:
     mod.json          the release rules (Test-ModJson in modid.ps1, a synced copy of the workspace's), with the UE4SS
                       built-in mod names from ue4ss-builtins.json; with -Tag, the tag must be v<mod.json version>
+    need              Scripts/need.lua matches mod.json dependsOn (need.ps1 -Check, a synced copy of the workspace's
+                      tools/release/need.ps1): the generated file is committed and nobody edits it, so a repo deployed
+                      without the build step can still drift; a mod with no dependsOn on core must have none
     luacheck          every *.lua with lint/.luacheckrc
     PSScriptAnalyzer  every *.ps1, *.psm1 and *.psd1 with lint/PSScriptAnalyzerSettings.psd1 (Error and Warning fail)
     tests             <repo>/test.ps1 in a child pwsh, with the pinned Lua first on PATH
   Both linters skip the folders build, .worktrees, unreal, native, ue4ss-src, ci and nucleus (anywhere in the path)
   and .git. The tools come from .tools/ (run setup.ps1 first). The summary goes to stdout and, when
-  $env:GITHUB_STEP_SUMMARY is set, to the job summary. Exit 0 when all four pass, else 1.
+  $env:GITHUB_STEP_SUMMARY is set, to the job summary. Exit 0 when all five pass, else 1.
 .EXAMPLE
   ./setup.ps1; $env:NN_CI = '1'; ./check.ps1 -Repo ../mods/waypoints
 #>
@@ -77,6 +80,15 @@ try {
     $errs | ForEach-Object { Write-Host "  $_" }
     Add-Result 'mod.json' ($errs.Count -eq 0) $errs.ToArray()
 } catch { Add-Result 'mod.json' $false @("check failed: $($_.Exception.Message)") }
+
+# --- need ----------------------------------------------------------------------------------------------------------
+Write-Host '== need'
+try {
+    $needOut = @(& (Join-Path $PSScriptRoot 'need.ps1') -Repo $Repo -Check 2>&1 | ForEach-Object { "$_" })
+    $needCode = $LASTEXITCODE
+    $needOut | ForEach-Object { Write-Host "  $_" }
+    Add-Result 'need' ($needCode -eq 0) @(if ($needCode -ne 0) { $needOut } else { })
+} catch { Add-Result 'need' $false @("check failed: $($_.Exception.Message)") }
 
 # --- luacheck ------------------------------------------------------------------------------------------------------
 Write-Host '== luacheck'

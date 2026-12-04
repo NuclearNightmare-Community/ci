@@ -55,7 +55,7 @@
 
   Output: the first line is "outcome: <code>", followed by details. Codes: ok, bad-signature,
   unknown-key, serial-rollback, schema-too-new, invalid-index, url-not-allowed, size-mismatch,
-  hash-mismatch, revoked, error (usage or environment problem). The revoked list and keys.json reuse
+  hash-mismatch, dev-build, revoked, error (usage or environment problem). The revoked list and keys.json reuse
   the index's codes; the message names the file that failed. Exit code: 0 ok, 1 rejected, 2 error.
   Rules: _bmad-output/specs/spec-distribution-v0/index-format.md.
 .EXAMPLE
@@ -790,6 +790,22 @@ function CheckPackageFile($ix) {
     $h = (Get-FileHash -LiteralPath $Package -Algorithm SHA256).Hash
     if ($h -ne $entry.sha256) { Fail 'hash-mismatch' "package $Id $Version has SHA-256 $($h.ToLowerInvariant()); the index says $($entry.sha256.ToLowerInvariant())" }
     Note "package: $Id $Version matches size $size and SHA-256"
+    # A dev build (tools/release/dev-stamp.ps1) carries "devBuild" in its mod.json and is never a release.
+    $dev = $null
+    try {
+        Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction SilentlyContinue
+        $zip = [IO.Compression.ZipFile]::OpenRead($Package)
+        try {
+            foreach ($e in $zip.Entries) {
+                if ($e.FullName -cnotmatch '(^|/)Mods/[^/]+/mod\.json$') { continue }
+                $rd = [IO.StreamReader]::new($e.Open(), [Text.Encoding]::UTF8)
+                try { $txt = $rd.ReadToEnd() } finally { $rd.Dispose() }
+                $mj = try { $txt | ConvertFrom-Json -Depth 64 -NoEnumerate } catch { $null }
+                if ($mj -is [Management.Automation.PSCustomObject] -and $mj.PSObject.Properties.Name -ccontains 'devBuild') { $dev = $e.FullName }
+            }
+        } finally { $zip.Dispose() }
+    } catch { $null = $_ }   # not a zip (the fixtures' packages are plain bytes): nothing to look inside
+    if ($dev) { Fail 'dev-build' "refused: package is a dev build ($dev has devBuild)" }
     $h
 }
 

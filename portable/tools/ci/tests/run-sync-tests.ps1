@@ -96,6 +96,7 @@ try {
     Copy-Item -LiteralPath $sync -Destination (Join-Path $fx 'tools/ci/sync.ps1')
     Set-Content -LiteralPath (Join-Path $fx 'tools/release/modid.ps1') -Value 'function Get-Ue4ssBuiltinMods([string] $BaseJson) { @("Keybinds") }'
     Set-Content -LiteralPath (Join-Path $fx 'tools/release/tests/modid-cases.json') -Value '[]'
+    Set-Content -LiteralPath (Join-Path $fx 'tools/release/need.ps1') -Value '# need'
     Set-Content -LiteralPath (Join-Path $fx 'base-pack/base.json') -Value '{}'
     $fxSync = Join-Path $fx 'tools/ci/sync.ps1'
     foreach ($bad in '# mirror: ../x', '# mirror: /etc/passwd', '# mirror: C:/x/y', '# mirror: a\b', '# mirror: no-such-file.txt', '# mirror: a b') {

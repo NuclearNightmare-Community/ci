@@ -63,6 +63,8 @@ function New-Fixture([string] $Name, [string] $Cases) {
         'tools/lanes/lanes-lib.ps1'         = [IO.File]::ReadAllText((Join-Path $workspace 'tools/lanes/lanes-lib.ps1'))
         'tools/release/modid.ps1'           = "function Get-Ue4ssBuiltinMods([string] `$BaseJson) { (Get-Content -Raw `$BaseJson | ConvertFrom-Json).builtins }`n"
         'tools/release/tests/modid-cases.json' = $Cases
+        'tools/release/need.ps1'            = "# need
+"
         'base-pack/base.json'               = '{ "builtins": ["BPModLoaderMod", "Keybinds"] }'
         'tools/portable.txt'                = "# the mirror needs a set`ntools/portable.txt`n"
         '.gitignore'                        = "/ci/`n/mods/`n.worktrees/`n"

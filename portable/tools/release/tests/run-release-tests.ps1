@@ -416,6 +416,7 @@ try {
         'UE4SS.dll'           = @{ Src = @{ 'Mods/Fixture/dlls/UE4SS.dll' = 'MZ' }; want = 'package path Mods/Fixture/dlls/UE4SS.dll: a mod zip never contains' }
         'dwmapi.dll'          = @{ Src = @{ 'Mods/Fixture/dwmapi.dll' = 'MZ' }; want = 'Mods/Fixture/dwmapi.dll' }
         'changed mod.json'    = @{ PkgModJson = '{ "id": "fixture" }'; want = 'package path Mods/Fixture/mod.json differs' }
+        'dev build'           = @{ PkgModJson = '{ "id": "fixture", "version": "0.1.0", "devBuild": "abc123def456" }'; want = 'package is a dev build' }
         'no mod.json'         = @{ NoStandard = $true; Src = @{ 'Mods/Fixture/Scripts/main.lua' = 'x' }; want = 'package path Mods/Fixture/mod.json is missing' }
         'empty package'       = @{ NoStandard = $true; want = 'build/package/ holds no files' }
         'non-PE dll'          = @{ Src = @{ 'Mods/Fixture/dlls/main.dll' = 'not a dll' }; want = 'package path Mods/Fixture/dlls/main.dll is not a PE file' }

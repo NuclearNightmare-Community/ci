@@ -264,6 +264,8 @@ try {
     if (-not $files.Count) { Refuse 'build/package/ holds no files' }
     $pkgModJson = $files | Where-Object Rel -ceq "Mods/$name/mod.json"
     if (-not $pkgModJson) { Refuse "package path Mods/$name/mod.json is missing" }
+    $pkgMod = try { [IO.File]::ReadAllText($pkgModJson.Full) | ConvertFrom-Json -Depth 64 -NoEnumerate } catch { $null }
+    if ($pkgMod -is [Management.Automation.PSCustomObject] -and $pkgMod.PSObject.Properties.Name -ccontains 'devBuild') { Refuse 'package is a dev build' }
     if ([Convert]::ToHexString([IO.File]::ReadAllBytes($pkgModJson.Full)) -cne [Convert]::ToHexString([IO.File]::ReadAllBytes($modJsonPath))) {
         Refuse "package path Mods/$name/mod.json differs from the tagged mod.json"
     }

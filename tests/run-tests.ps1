@@ -53,8 +53,8 @@ try {
     # --- clean repo: all four steps ok, exit 0; build/ and nucleus/ hold lint errors that must be skipped ----------
     $r = Invoke-Check (New-Fixture $null)
     Ok ($r.Code -eq 0) 'clean: exit 0' $r.Out
-    foreach ($l in 'mod.json ok', 'luacheck ok', 'PSScriptAnalyzer ok', 'tests ok') { Ok (Has-Line $r.Summary $l) "clean: '$l'" $r.Summary }
-    Ok ($r.Out -match '(?m)^  2 Lua files' -and $r.Out -match '(?m)^  2 PowerShell files') 'clean: build/ and nucleus/ are not linted' $r.Out
+    foreach ($l in 'mod.json ok', 'need ok', 'luacheck ok', 'PSScriptAnalyzer ok', 'tests ok') { Ok (Has-Line $r.Summary $l) "clean: '$l'" $r.Summary }
+    Ok ($r.Out -match '(?m)^  3 Lua files' -and $r.Out -match '(?m)^  2 PowerShell files') 'clean: build/ and nucleus/ are not linted' $r.Out
     $sum = Get-Content -LiteralPath (Join-Path $tmp "summary$n.md") -Raw
     Ok ($sum -match '(?m)^- tests: ok') 'clean: the job summary is written' $sum
 
@@ -86,6 +86,18 @@ try {
     $dir = New-Fixture { param($d) Set-Content -LiteralPath (Join-Path $d 'mod.json') -Value '{ "id": ' }
     $r = Invoke-Check $dir
     Ok ($r.Code -eq 1 -and $r.Summary -match '(?m)^  mod\.json is not valid JSON') 'mod.json not JSON: refused' $r.Summary
+
+    # --- need: Scripts/need.lua must match mod.json dependsOn (release scripts story 2) -------------------------------
+    $dir = New-Fixture { param($d) Set-ModJson $d { param($m) $m.dependsOn = @([pscustomobject]@{ id = 'nuclearnightmare-community.nucleus'; version = '>=0.2.0' }) } }
+    $r = Invoke-Check $dir
+    Ok ($r.Code -eq 1 -and (Has-Line $r.Summary 'need FAILED') -and $r.Summary -match '(?m)^  FAIL Scripts/need\.lua is out of sync') 'need: a dependsOn changed without regenerating need.lua fails, naming the file' $r.Summary
+    Ok ((Has-Line $r.Summary 'mod.json ok') -and (Has-Line $r.Summary 'luacheck ok') -and (Has-Line $r.Summary 'tests ok')) 'need: the other steps still ran' $r.Summary
+    $dir = New-Fixture { param($d) Remove-Item -LiteralPath (Join-Path $d 'Scripts\need.lua') }
+    $r = Invoke-Check $dir
+    Ok ($r.Code -eq 1 -and (Has-Line $r.Summary 'need FAILED') -and $r.Summary -match 'Scripts/need\.lua is missing') 'need: a missing need.lua fails' $r.Summary
+    $dir = New-Fixture { param($d) Set-ModJson $d { param($m) $m.dependsOn = @() } }
+    $r = Invoke-Check $dir
+    Ok ($r.Code -eq 1 -and $r.Summary -match 'exists but mod.json has no dependsOn on core') 'need: a need.lua without a dependsOn on core fails' $r.Summary
 
     # --- failing test ------------------------------------------------------------------------------------------
     $dir = New-Fixture { param($d) (Get-Content -LiteralPath (Join-Path $d 'test.ps1') -Raw).Replace('$failed = @()', '$failed = @(''main_test'')') | Set-Content -LiteralPath (Join-Path $d 'test.ps1') }

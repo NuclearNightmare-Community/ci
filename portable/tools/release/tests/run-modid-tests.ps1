@@ -693,7 +693,7 @@ $o = [pscustomobject] @{ errors = @($r.Errors); files = @($r.Screenshots | ForEa
         if ($LASTEXITCODE -ne 0) { $problems.Add("sync failed: $($out.Trim())"); return }
         $out = & $run -Check
         if ($LASTEXITCODE -ne 0) { $problems.Add("fresh copies: $($out.Trim())") }
-        foreach ($name in 'modid.ps1', 'modid-cases.json', 'ue4ss-builtins.json') {
+        foreach ($name in 'modid.ps1', 'modid-cases.json', 'need.ps1', 'ue4ss-builtins.json') {
             $f = Join-Path $syncCi $name
             $orig = [IO.File]::ReadAllText($f)
             [IO.File]::WriteAllText($f, $orig.Replace("`r`n", "`n").Replace("`n", "`r`n"))

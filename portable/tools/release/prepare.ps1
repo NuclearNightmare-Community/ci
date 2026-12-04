@@ -60,24 +60,8 @@ function ConvertFrom-JsonText([string] $text, [string] $what) {
 }
 function Get-RemoteUrlFor([string] $ghRepo) { if ($Tools.RemoteUrl) { & $Tools.RemoteUrl $ghRepo } else { "https://github.com/$ghRepo.git" } }
 
-# A candidate version that is free: no local tag and, when the remote can be read, no tag there either.
-# Returns @{ Version; Notes }.
-function Select-FreeVersion([string] $dir, [string] $remote, [string] $start) {
-    $cand = $start; $notes = @(); $check = (-not $Offline) -and [bool]$remote
-    for ($n = 0; $n -lt 200; $n++) {
-        $t = "v$cand"; $taken = $null
-        if (Get-TagCommit $dir $t) { $taken = 'a local tag' }
-        elseif ($check) {
-            $ri = Get-RemoteTagInfo $dir $remote $t
-            if (-not $ri.Ok) { $notes += "remote not read ($($ri.Message)); its tags were not checked"; $check = $false }
-            elseif ($ri.Exists) { $taken = 'on the remote' }
-        }
-        if (-not $taken) { return @{ Version = $cand; Notes = $notes } }
-        $notes += "$t is taken ($taken)"
-        $cand = Step-Semver $cand 'patch'
-    }
-    Refuse "no free version after $start"
-}
+# A candidate version that is free (Select-FreeVersion in release-lib.ps1; -Offline skips the remote).
+function Select-Free([string] $dir, [string] $remote, [string] $start) { Select-FreeVersion $dir $remote $start -Offline:$Offline }
 
 # The highest tag in $tags (v<semver> names) newer than $oldVersion, or $null.
 function Get-NewerTag([string[]] $tags, [string] $oldVersion) {
@@ -157,10 +141,12 @@ function Get-RepoPlan($mem) {
     if (-not (ConvertTo-SemverParts $headV)) { $p.Problems.Add("$($mem.Rel): mod.json version '$headV' is not semver"); return [pscustomobject]$p }
     if ($null -eq (Set-JsonVersion $mj $headV $headV)) { $p.Problems.Add("$($mem.Rel): mod.json does not hold exactly one `"version`": `"$headV`" to replace"); return [pscustomobject]$p }
     $p.Name = if ((Has $mod 'displayName') -and $mod.displayName) { $mod.displayName } else { $mod.name }
-    $p.Bump = if ($info.Feature -gt 0) { 'minor' } else { 'patch' }
-    $current = if ((Compare-Semver $headV $p.OldVersion) -gt 0) { $headV } else { $p.OldVersion }
+    # The version rule is Get-NextVersion (release-lib.ps1), the one next-version.ps1 prints: from the manifest's tag,
+    # never from mod.json (a story does not bump it).
     $origin = Get-Git $repo @('remote', 'get-url', 'origin')
-    $free = Select-FreeVersion $repo $(if ($origin) { 'origin' } else { $null }) (Step-Semver $current $p.Bump)
+    $next = Get-NextVersion $repo $p.OldVersion $cl $(if ($origin) { 'origin' } else { $null }) -Offline:$Offline
+    $free = @{ Version = $next.Version; Notes = $next.Notes }
+    $p.Bump = $next.Bump
     $p.NewVersion = $free.Version; $p.NewTag = "v$($free.Version)"; $p.Action = 'bump'
     $p.Why = "$count commit(s); $(if ($info.Feature) { "$($info.Feature) Added/Changed" } else { "$($info.Other) Fixed/other" }) entr$(if ($info.Entries -eq 1) { 'y' } else { 'ies' })$(if ($free.Notes) { '; ' + ($free.Notes -join '; ') })"
     if (Test-Path -LiteralPath (Join-Path $repo '.worktrees/r')) { $p.Problems.Add("$($mem.Rel): $($repo)/.worktrees/r already exists; remove that worktree first") }
@@ -210,12 +196,41 @@ function Get-BasePlan($release, $memberPlans, [string] $manifestRel) {
     if ($null -eq (Set-JsonVersion $bj $headV $headV)) { $p.Problems.Add('workspace: base.json does not hold exactly one "version" to replace'); return [pscustomobject]$p }
     $current = if ((Compare-Semver $headV $p.OldVersion) -gt 0) { $headV } else { $p.OldVersion }
     $remote = if ((Has $b 'repo') -and $b.repo) { Get-RemoteUrlFor $b.repo } else { $null }
-    $free = Select-FreeVersion $root $remote (Step-Semver $current $p.Bump)
+    $free = Select-Free $root $remote (Step-Semver $current $p.Bump)
     $p.NewVersion = $free.Version; $p.NewTag = "v$($free.Version)"; $p.Action = 'bump'
     if ($free.Notes) { $p.Why += '; ' + ($free.Notes -join '; ') }
     [pscustomobject]$p
 }
 
+# A dependent may not need a core version that this release does not give: for each repo in the release, every
+# dependsOn minimum on core must be at most the core version being released, or, when core is not in the release, at
+# most core's last released version (the manifest's tag). Returns the refusal reasons.
+function Get-DependsOnProblems($plans) {
+    $out = @()
+    $core = @($plans | Where-Object { $_.Kind -eq 'nucleus' })[0]
+    if (-not $core -or -not $core.OldVersion) { return $out }
+    $coreIn = $core.Action -in 'bump', 'prepared', 'untagged'
+    $coreVer = if ($coreIn) { $core.NewVersion } else { $core.OldVersion }
+    $coreJson = Get-AtRev $core.Repo 'HEAD' 'mod.json'
+    $coreMod = if ($null -ne $coreJson) { try { ConvertFrom-JsonText $coreJson 'core mod.json' } catch { $null } }
+    $coreId = if ($coreMod -and (Has $coreMod 'id')) { "$($coreMod.id)".ToLowerInvariant() } else { 'nuclearnightmare-community.nucleus' }
+    foreach ($d in @($plans | Where-Object { $_.Kind -ne 'nucleus' -and $_.Action -ne 'none' -and -not $_.Problems.Count })) {
+        $mj = Get-AtRev $d.Repo 'HEAD' 'mod.json'
+        if ($null -eq $mj) { continue }
+        $mod = try { ConvertFrom-JsonText $mj "$($d.Rel) mod.json" } catch { $null }
+        if (-not $mod -or -not (Has $mod 'dependsOn')) { continue }
+        foreach ($dep in @($mod.dependsOn)) {
+            if (-not (Has $dep 'id') -or "$($dep.id)".ToLowerInvariant() -ne $coreId) { continue }
+            $min = Get-NeedMinimum "$($dep.version)"
+            if (-not $min) { $out += "$($d.Rel): dependsOn $coreId version '$($dep.version)' is not >=X.Y.Z"; continue }
+            if ((Compare-Semver $min $coreVer) -gt 0) {
+                $where = if ($coreIn) { "this release has $coreVer" } else { "core is not in this release and its last released version is $coreVer" }
+                $out += "$($d.Rel): dependsOn needs $coreId $($dep.version) (minimum $min), but $where"
+            }
+        }
+    }
+    $out
+}
 # ---------------------------------------------------------------------------------------------------------------
 # Applying
 # ---------------------------------------------------------------------------------------------------------------
@@ -335,6 +350,12 @@ function New-PreparedRecord($release, $record, [string] $out, $before, [string] 
             if (-not $ghRepo) { $ghRepo = $entry.repo }
             foreach ($n in Get-EntryAssetNames $entry) { if ($n -notin $assetNames) { $assetNames.Add($n) } }
         }
+        # The Linux and Steam Deck installer (base-pack.ps1 writes both next to the base zip) rides on the base release.
+        if ($o.Kind -eq 'base') {
+            foreach ($n in 'nn-mods-install.sh', "nn-mods-install_${ver}_all.deb") {
+                if ((Test-Path -LiteralPath (Join-Path $out $n) -PathType Leaf) -and $n -notin $assetNames) { $assetNames.Add($n) }
+            }
+        }
         $files = [Collections.Generic.List[object]]::new()
         foreach ($n in $assetNames) {
             $rel = @($art.files.Keys | Where-Object { [IO.Path]::GetFileName($_) -ceq $n })[0]
@@ -358,7 +379,7 @@ function New-PreparedRecord($release, $record, [string] $out, $before, [string] 
         $g = if ($game) { "For game $($game.version)." } else { '' }
         $it.notes = if ($it.kind -eq 'base') {
             $n = @($items | Where-Object { $_.kind -eq 'nucleus' })[0]; $mm = @($items | Where-Object { $_.kind -eq 'modmanager' })[0]
-            "$g Install-NNMods.exe carries UE4SS, Nucleus (Mod Core) $($n.version) and Mod Manager $($mm.version)." # portable-ok: names the Windows installer in text
+            "$g Install-NNMods.exe carries UE4SS, Nucleus (Mod Core) $($n.version) and Mod Manager $($mm.version). Linux and Steam Deck: nn-mods-install.sh (and a .deb)." # portable-ok: names the Windows installer in text
         } else { "$g$(if ($it.players.Count) { ' ' + ($it.players -join ' ') })$Foot" }
         $it.notes = $it.notes.Trim()
     }
@@ -457,6 +478,7 @@ try {
         $basePlan = Get-BasePlan $release $plans $manifestRel
         $all = @($plans) + @($basePlan)
         $problems = @($all | ForEach-Object { $_.Problems })
+        $problems += @(Get-DependsOnProblems $plans)
         $todo = @($all | Where-Object { $_.Action -ne 'none' })
         $mtext = [IO.File]::ReadAllText($Manifest)
         foreach ($t in $todo) {

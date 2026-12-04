@@ -7,11 +7,16 @@
   -Install [-Repo <dir>,...]   writes the hook into each repo (default: every mods/<name> repo of the main checkout).
                                An existing hook that is not ours is never replaced (FAIL).
   -Remove [-Repo ...]          removes our hook.
-  -Record -Repo <dir> -Story <id> -Vm pass|fail -Review pass|fail [-Commit <rev>]
+  -Record -Repo <dir> -Story <id> -Vm pass|fail -Review pass|fail [-Commit <rev>] [-CoreCommit <rev>]
                                the line a story writes once its VM run and review are done: a git note on the commit
                                (default HEAD) in refs/notes/verified, "verified: vm=pass review=pass story=<id> at=<time>".
                                The note lives in the mod repo, so it is visible from every worktree and the story
                                worktree needs no access to this workspace.
+                               -CoreCommit: the Nucleus (core) commit the dependent was tested with (a rev of mods/Nucleus,
+                               stored as its full SHA). A repo whose mod.json depends on core must give it; the hook then
+                               refuses the merge into main unless that commit is on Nucleus main (a dependent may not reach
+                               main while the core change it needs is still on another lane; version tooling, release
+                               scripts story 2). Nucleus itself needs none.
   -Override <reason> -Repo <dir>  allows the next merge into main once and logs the reason (or set NN_GUARD_OVERRIDE).
   -Check                       internal: what the hook runs. Reads "old new ref" lines on stdin.
   The hook only judges updates of refs/heads/main made by a merge or pull (GIT_REFLOG_ACTION), so release commits
@@ -33,7 +38,8 @@ param(
     [string] $Story,
     [ValidateSet('pass', 'fail')][string] $Vm,
     [ValidateSet('pass', 'fail')][string] $Review,
-    [string] $Commit = 'HEAD'
+    [string] $Commit = 'HEAD',
+    [string] $CoreCommit
 )
 $ErrorActionPreference = 'Stop'
 $isWhatIf = [bool]$WhatIfPreference
@@ -50,6 +56,24 @@ function Finish { if ($script:failed) { exit 1 } else { exit 0 } }
 $marker = '# nn-guard'
 $notesRef = 'verified'
 $okLine = '^verified: vm=pass review=pass( |$)'
+$coreId = 'nuclearnightmare-community.nucleus'   # core's mod id; its repo is <workspace>/mods/Nucleus
+
+# The Nucleus repo that belongs to the mod repo whose git common dir is $Common (<workspace>/mods/<name>/.git), or $null
+# (not laid out that way, or the repo is Nucleus itself).
+function Get-NucleusRepo([string] $Common) {
+    $modDir = Split-Path $Common
+    $mods = Split-Path $modDir
+    if (-not $mods -or (Split-Path $mods -Leaf) -cne 'mods' -or (Split-Path $modDir -Leaf) -ceq 'Nucleus') { return $null }
+    $n = Join-Path $mods 'Nucleus'
+    if (Test-Path -LiteralPath $n) { $n } else { $null }
+}
+# Does the mod.json of $Commit in $Dir name a dependsOn entry on core?
+function Test-DependsOnCore([string] $Dir, [string] $Commit) {
+    $j = Invoke-Git $Dir @('show', "${Commit}:mod.json")
+    if ($j.Code -ne 0) { return $false }
+    try { $m = $j.Text | ConvertFrom-Json -Depth 32 } catch { return $false }
+    [bool](@($m.dependsOn | Where-Object { $_.id -is [string] -and $_.id.ToLowerInvariant() -eq $coreId }).Count)
+}
 
 function Get-CommonDir([string] $Dir) {
     $r = Invoke-Git $Dir @('rev-parse', '--path-format=absolute', '--git-common-dir')
@@ -63,7 +87,7 @@ if ($Check) {
     if (-not $common) { exit 0 }
     $log = Join-Path $common 'nn-guard.log'
     $action = "$env:GIT_REFLOG_ACTION"
-    $bad = @()
+    $bad = @(); $coreBad = @()
     foreach ($l in [Console]::In.ReadToEnd() -split "`r?`n") {
         if ($l -notmatch '^([0-9a-f]{40}) ([0-9a-f]{40}) (\S+)$') { continue }
         $old, $new, $ref = $Matches[1], $Matches[2], $Matches[3]
@@ -73,24 +97,37 @@ if ($Check) {
         $targets = if ($parents.Count -ge 2) { $parents | Select-Object -Skip 1 } else { @($new) }
         foreach ($t in $targets) {
             $n = Invoke-Git '.' @('notes', "--ref=$notesRef", 'show', $t)
-            if ($n.Code -ne 0 -or $n.Text -notmatch $okLine) { $bad += $t.Substring(0, 9) }
+            if ($n.Code -ne 0 -or $n.Text -notmatch $okLine) { $bad += $t.Substring(0, 9); continue }
+            # A dependent also names the core commit it was tested with, and that commit must be on Nucleus main.
+            $recorded = if ($n.Text -match '\bcore=([0-9a-f]{40})\b') { $Matches[1] } else { $null }
+            $nuc = Get-NucleusRepo $common
+            if ($recorded) {
+                $on = $false
+                if ($nuc) { $on = (Invoke-Git $nuc @('merge-base', '--is-ancestor', $recorded, 'refs/heads/main')).Code -eq 0 }
+                if (-not $on) { $coreBad += "$($t.Substring(0, 9)) tested with core commit $($recorded.Substring(0, 9)), which is not on Nucleus main" }
+            } elseif ($nuc -and (Test-DependsOnCore '.' $t)) {
+                $coreBad += "$($t.Substring(0, 9)) depends on core but its record has no core commit (guard.ps1 -Record ... -CoreCommit <rev>)"
+            }
         }
-        if ($bad) {
+        if ($bad -or $coreBad) {
             $reason = $env:NN_GUARD_OVERRIDE
             $once = Join-Path $common 'nn-guard-override'
             if (-not $reason -and (Test-Path -LiteralPath $once)) { $reason = (Get-Content -LiteralPath $once -Raw).Trim(); Remove-Item -LiteralPath $once -Force }
             $stamp = (Get-Date).ToString('s')
             if ($reason) {
-                Add-Content -LiteralPath $log "$stamp OVERRIDE $ref $($new.Substring(0, 9)) unverified $($bad -join ',') reason: $reason"
+                Add-Content -LiteralPath $log "$stamp OVERRIDE $ref $($new.Substring(0, 9)) unverified $((@($bad) + @($coreBad)) -join ',') reason: $reason"
                 Step PASS guard "override logged: $reason"
-                $bad = @()
+                $bad = @(); $coreBad = @()
             } else {
-                Add-Content -LiteralPath $log "$stamp BLOCKED $ref $($new.Substring(0, 9)) unverified $($bad -join ',')"
+                Add-Content -LiteralPath $log "$stamp BLOCKED $ref $($new.Substring(0, 9)) unverified $((@($bad) + @($coreBad)) -join ',')"
             }
         }
     }
     if ($bad) {
         Step FAIL guard "merge into main refused: $($bad -join ', ') has no 'verified: vm=pass review=pass' record. Run the VM test and review, then guard.ps1 -Record; or guard.ps1 -Override <reason>."
+    }
+    if ($coreBad) {
+        Step FAIL guard "merge into main refused: $($coreBad -join '; '). Merge the core change into Nucleus main first, then record the dependent again; or guard.ps1 -Override <reason>."
     }
     Finish
 }
@@ -124,6 +161,15 @@ if ($Record) {
     $sha = Invoke-Git $top @('rev-parse', '--verify', "$Commit^{commit}")
     if ($sha.Code -ne 0) { Step FAIL commit "no such commit: $Commit"; Finish }
     $line = "verified: vm=$Vm review=$Review story=$Story at=$((Get-Date).ToString('s'))"
+    $nuc = Get-NucleusRepo (Get-CommonDir $top)
+    if ($CoreCommit) {
+        if (-not $nuc) { Step FAIL core "no Nucleus repo (mods/Nucleus) next to $(Split-Path -Leaf $top); -CoreCommit needs the workspace layout"; Finish }
+        $cs = Invoke-Git $nuc @('rev-parse', '--verify', "$CoreCommit^{commit}")
+        if ($cs.Code -ne 0) { Step FAIL core "no such commit in Nucleus: $CoreCommit"; Finish }
+        $line += " core=$($cs.Text)"
+    } elseif ($nuc -and (Test-DependsOnCore $top $sha.Text)) {
+        Step FAIL core 'mod.json depends on core: -Record needs -CoreCommit <the Nucleus commit tested with>'; Finish
+    }
     if ($isWhatIf) { Step SKIP record "would note $($sha.Text.Substring(0, 9)): $line"; Finish }
     $r = Invoke-Git $top @('notes', "--ref=$notesRef", 'add', '-f', '-m', $line, $sha.Text)
     if ($r.Code -ne 0) { Step FAIL record $r.Text; Finish }

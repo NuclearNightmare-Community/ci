@@ -7,6 +7,8 @@
   carries generated copies, written only by this script:
     ci/modid.ps1            byte copy of tools/release/modid.ps1 (id normalizer, mod.json rules: Test-ModJson)
     ci/modid-cases.json     byte copy of tools/release/tests/modid-cases.json (the shared id cases)
+    ci/need.ps1             byte copy of tools/release/need.ps1 (generates and checks a mod's Scripts/need.lua from
+                            mod.json dependsOn; check.ps1's "need" step runs it with -Check)
     ci/ue4ss-builtins.json  the UE4SS built-in mod names from base-pack/base.json (Get-Ue4ssBuiltinMods), sorted
     ci/portable/            a mirror of the portable set (tools/portable.txt: its file lines, plus the support files its
                             tests read, named in '# mirror: <path>' comment lines; a folder is copied recursively), at
@@ -46,6 +48,7 @@ function Get-BuiltinsJson {
 $copies = @(
     @{ Name = 'modid.ps1'; From = Join-Path $workspace 'tools/release/modid.ps1' },
     @{ Name = 'modid-cases.json'; From = Join-Path $workspace 'tools/release/tests/modid-cases.json' },
+    @{ Name = 'need.ps1'; From = Join-Path $workspace 'tools/release/need.ps1' },
     @{ Name = 'ue4ss-builtins.json'; Text = Get-BuiltinsJson }
 )
 

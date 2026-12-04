@@ -51,6 +51,10 @@
        nuclearnightmare-community.base-installer, for_base = version). File names use the ids' mod parts (base,
        base-installer); the asset name Install-NNMods.exe never changes. Prints them, with two "contains:"
        lines: Nucleus, then the Mod Manager.
+    8. always: the Linux and Steam Deck installer, <OutDir>/nn-mods-install.sh (tools/release/linux/, LF) and
+       <OutDir>/nn-mods-install_<version>_all.deb (linux/build-deb.py on a Python 3 from PATH, --mtime the tag
+       commit's time, so the same inputs give the same bytes). Printed as linux-installer:, linux-installer-sha256:,
+       linux-deb: and linux-deb-sha256: after size:. Not catalog packages; prepare.ps1 hands them out with the zip.
 
   Never pushes, uploads, tags or fetches anything, never launches the game.
   Exit 0 on success, 1 on any refusal with one line "refused: <reason>"; a refusal leaves no zip or entry
@@ -248,6 +252,18 @@ function Build-Exe([string] $dir, [byte[]] $cs, [byte[]] $ps1, [string] $version
     @{ Path = $exe; Bytes = [IO.File]::ReadAllBytes($exe); Built = "csc $cscVer (.NET SDK $sdk)" }
 }
 
+# The command (and leading arguments) of a Python 3 that runs: python3, python or the py launcher, else refuses.
+function Find-Python {
+    foreach ($c in @(@('python3'), @('python'), @('py', '-3'))) {
+        $cmd = Get-Command $c[0] -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $cmd) { continue }
+        $a = @($c[1..($c.Count)] | Where-Object { $_ }) + @('-c', 'import sys; print(sys.version_info[0])')
+        $out = & $cmd.Source @a 2>$null
+        if ($LASTEXITCODE -eq 0 -and "$out".Trim() -eq '3') { return @($cmd.Source) + @($c[1..($c.Count)] | Where-Object { $_ }) }
+    }
+    Refuse 'python 3 is not on PATH; it builds the Linux .deb (nn-mods-install_<version>_all.deb)'
+}
+
 # Scans the built exe with Windows Defender; returns the "defender:" line's text or refuses.
 function Scan-Exe([string] $exe, [string] $sha) {
     $scanner = if ($MpCmdRun) { FullPath $MpCmdRun } else { Join-Path $env:ProgramFiles 'Windows Defender\MpCmdRun.exe' }
@@ -295,9 +311,11 @@ try {
     $exeDir = Join-Path $OutDir "$instPart-$version"
     $exeFile = Join-Path $exeDir $ExeName
     $instEntryFile = Join-Path $OutDir "$instPart-$version.entry.json"
-    Remove-Item -LiteralPath $zipFile, $entryFile, $instEntryFile -Force -ErrorAction SilentlyContinue
+    $shFile = Join-Path $OutDir 'nn-mods-install.sh'
+    $debFile = Join-Path $OutDir "nn-mods-install_${version}_all.deb"
+    Remove-Item -LiteralPath $zipFile, $entryFile, $instEntryFile, $shFile, $debFile -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $exeDir -Recurse -Force -ErrorAction SilentlyContinue
-    foreach ($o in $zipFile, $entryFile, $exeDir, $instEntryFile) {
+    foreach ($o in $zipFile, $entryFile, $exeDir, $instEntryFile, $shFile, $debFile) {
         if (Test-Path -LiteralPath $o) { Refuse "could not delete the earlier output $o" }
     }
 
@@ -570,6 +588,28 @@ try {
         $exe.Defender = Scan-Exe $exe.Path $exe.Sha
     }
 
+    # --- Linux and Steam Deck installer: the script and the .deb built from it (tools/release/linux) ----------------
+    $shSrc = Join-Path $PSScriptRoot 'linux\nn-mods-install.sh'
+    $debTool = Join-Path $PSScriptRoot 'linux\build-deb.py'
+    foreach ($f in $shSrc, $debTool) { if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { Refuse "the Linux installer part is missing: $f" } }
+    $py = @(Find-Python)
+    $shText = [Text.UTF8Encoding]::new($false, $true).GetString([IO.File]::ReadAllBytes($shSrc)).Replace("`r`n", "`n")
+    $shBytes = [Text.UTF8Encoding]::new($false).GetBytes($shText)
+    $linuxDir = Join-Path ([IO.Path]::GetTempPath()) "base-linux-build-$([guid]::NewGuid().ToString('N'))"
+    $temps.Add($linuxDir)
+    $null = New-Item -ItemType Directory $linuxDir
+    Say "build: nn-mods-install.sh and nn-mods-install_${version}_all.deb (python: $($py -join ' '))"
+    # build-deb.py reads the script next to itself: a copy of both in the temp folder, so the LF-only bytes are the ones packed.
+    [IO.File]::WriteAllBytes((Join-Path $linuxDir 'nn-mods-install.sh'), $shBytes)
+    Copy-Item -LiteralPath $debTool -Destination (Join-Path $linuxDir 'build-deb.py')
+    $debOut = Join-Path $linuxDir 'out'
+    $pyArgs = @($py[1..($py.Count)] | Where-Object { $_ }) + @((Join-Path $linuxDir 'build-deb.py'), '--version', $version, '--out', $debOut, '--mtime', "$commitTime")
+    $pyLog = & $py[0] @pyArgs 2>&1
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $debOut "nn-mods-install_${version}_all.deb"))) { Refuse "build-deb.py failed: $($pyLog -join ' | ')" }
+    $debBytes = [IO.File]::ReadAllBytes((Join-Path $debOut "nn-mods-install_${version}_all.deb"))
+    $shSha = Sha $shBytes
+    $debSha = Sha $debBytes
+
     $now = Now
     $entry = [ordered]@{
         id = $BaseId; name = $base.name; kind = 'base'; publisher = $publisher; repo = $repoName; license = $base.license
@@ -608,6 +648,10 @@ try {
         $moved.Add($instEntryFile)
         Move-Item -LiteralPath $instEntryTmp -Destination $instEntryFile -Force
     }
+    $moved.Add($shFile)
+    [IO.File]::WriteAllBytes($shFile, $shBytes)
+    $moved.Add($debFile)
+    [IO.File]::WriteAllBytes($debFile, $debBytes)
     $moved.Add($zipFile)
     Move-Item -LiteralPath $zipTmp -Destination $zipFile -Force
     $moved.Add($entryFile)
@@ -621,6 +665,10 @@ try {
     "files: $($names.Count)"
     "sha256: $sha"
     "size: $($bytes.Length)"
+    "linux-installer: $shFile"
+    "linux-installer-sha256: $shSha"
+    "linux-deb: $debFile"
+    "linux-deb-sha256: $debSha"
     if ($exe) {
         "installer: $exeFile"
         "installer-sha256: $($exe.Sha)"

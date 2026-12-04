@@ -1,3 +1,165 @@
+<#
+.SYNOPSIS
+  Shared helpers of tools/lanes/queue.ps1 and status.ps1 (dot-source it): where a lane lives, the queue file's lines,
+  the summary file, a story's status, and what a bmad-loop run's journal says.
+#>
+
+# The primary checkout of the repo that holds $From (a lane's worktree or the checkout itself).
+function Get-LaneMainCheckout([string] $From = $PSScriptRoot) {
+    $gc = & git -C $From rev-parse --path-format=absolute --git-common-dir 2>$null
+    if ($LASTEXITCODE -ne 0 -or -not $gc) { throw "$From is not in a git repository." }
+    Split-Path ($gc -replace '/', '\')
+}
+
+# Lane 'main' is the primary checkout; lane 'x' is the worktree whose folder is named x (C:\nw\d is lane d), never one under .worktrees.
+function Get-LaneWorkspace([Parameter(Mandatory)] [string] $Lane, [string] $From = $PSScriptRoot) {
+    if ($Lane -notmatch '^[A-Za-z0-9][A-Za-z0-9_-]{0,15}$') { throw "Lane '$Lane' must be a short plain name (a letter or digit, then up to 15 of A-Z a-z 0-9 _ -)." }
+    $main = Get-LaneMainCheckout $From
+    if ($Lane -eq 'main') { return $main }
+    foreach ($l in (& git -C $main worktree list --porcelain 2>$null)) {
+        if ($l -match '^worktree (.+)$') {
+            $w = $Matches[1] -replace '/', '\'
+            if ((Split-Path $w -Leaf) -ceq $Lane -and $w -notmatch '[\\/]\.worktrees[\\/]') { return $w }
+        }
+    }
+    throw "No lane '$Lane': no worktree of $main has a folder named '$Lane' (outside .worktrees)."
+}
+
+function Get-LaneFiles([Parameter(Mandatory)] [string] $Workspace) {
+    [pscustomobject]@{
+        Queue = Join-Path $Workspace '.lane-queue.txt'      # the not-yet-started items, one per line
+        Pid   = Join-Path $Workspace '.lane-queue.pid'      # the runner's process id while it runs
+        Halt  = Join-Path $Workspace '.lane-queue.halt'     # exists: the runner stops after the item it is on
+        Hist  = Join-Path $Workspace '.lane-queue.log'      # every item the runner took off the queue, with the time
+    }
+}
+
+# Runs $Body holding a machine-wide mutex for this lane's queue file, so an edit never meets the runner taking an item.
+function Use-LaneQueueLock([Parameter(Mandatory)] [string] $Workspace, [Parameter(Mandatory)] [scriptblock] $Body) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $h = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($Workspace.ToLowerInvariant()))).Replace('-', '').Substring(0, 16)
+    $m = [Threading.Mutex]::new($false, "Global\nn-lane-queue-$h") # portable-ok: a mutex namespace, not a path
+    $held = $false
+    try {
+        try { $held = $m.WaitOne(15000) } catch [Threading.AbandonedMutexException] { $held = $true }
+        if (-not $held) { throw "The queue file of $Workspace is busy (mutex not free within 15 s)." }
+        & $Body
+    } finally { if ($held) { $m.ReleaseMutex() }; $m.Dispose() }
+}
+
+# The queue file as @{ Lines (all, comments and blanks too); Items (indexes into Lines of the item lines, in order) }.
+function Read-LaneQueue([Parameter(Mandatory)] [string] $File) {
+    $lines = @(if (Test-Path -LiteralPath $File) { Get-Content -LiteralPath $File })
+    $items = @(); for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i].Trim() -and -not $lines[$i].TrimStart().StartsWith('#')) { $items += $i } }
+    [pscustomobject]@{ Lines = $lines; Items = $items }
+}
+
+function Write-LaneQueue([Parameter(Mandatory)] [string] $File, [string[]] $Lines) {
+    $tmp = "$File.tmp"
+    [IO.File]::WriteAllLines($tmp, [string[]]@($Lines))
+    Move-Item -LiteralPath $tmp -Destination $File -Force
+}
+
+# One item line -> @{ Verb; Text (everything after the verb); Words }, or throws for a line the runner can't run.
+function ConvertFrom-LaneItem([Parameter(Mandatory)] [string] $Line) {
+    $t = ($Line -replace '\s+#\s.*$', '').Trim()
+    $w = @($t -split '\s+')
+    $verb = $w[0]; $args1 = @($w | Select-Object -Skip 1); $text = ($args1 -join ' ')
+    $fail = { param($m) throw "Queue line '$Line': $m" }
+    switch ($verb) {
+        'run' {
+            if ($args1.Count -notin 2, 4 -or $args1[0] -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$' -or $args1[1] -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$') { & $fail 'run <spec folder name> <story id> [as <name>]' }
+            $name = if ($args1.Count -eq 4) { if ($args1[2] -ne 'as' -or $args1[3] -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,40}$') { & $fail 'run <spec> <id> as <name>' }; $args1[3] }
+                    else { (($args1[0] -replace '^spec-', '') -replace '-v\d+$', '') + '-' + $args1[1] }
+            return [pscustomobject]@{ Verb = $verb; Spec = $args1[0]; Id = $args1[1]; Name = $name; Text = $text }
+        }
+        'require' {
+            if ($args1.Count -ne 2 -or ($args1 -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$').Count) { & $fail 'require <spec folder name> <story id>' }
+            return [pscustomobject]@{ Verb = $verb; Spec = $args1[0]; Id = $args1[1]; Text = $text }
+        }
+        'resolve' {
+            if ($args1.Count -lt 1 -or $args1[0] -notmatch '^\d{8}-\d{6}-[0-9a-f]{4}$' -or ($args1.Count -eq 2 -and $args1[1] -ne '--resume') -or $args1.Count -gt 2) { & $fail 'resolve <run id> [--resume]' }
+            return [pscustomobject]@{ Verb = $verb; Run = $args1[0]; Resume = ($args1.Count -eq 2); Text = $text }
+        }
+        { $_ -in 'wait-for', 'mark' } {
+            if (-not $text -or $text.Length -gt 120 -or $text -match '[^\x20-\x7e]') { & $fail "$verb <marker text>" }
+            return [pscustomobject]@{ Verb = $verb; Text = $text }
+        }
+        'wait-process' {
+            if ($args1.Count -ne 1 -or $args1[0] -notmatch '^\d{1,9}$') { & $fail 'wait-process <pid>' }
+            return [pscustomobject]@{ Verb = $verb; ProcessId = [int]$args1[0]; Text = $text }
+        }
+        'merge' {
+            if ($args1.Count -ne 1 -or $args1[0] -ne 'main') { & $fail 'merge main' }
+            return [pscustomobject]@{ Verb = $verb; Text = $text }
+        }
+        default { & $fail "unknown verb '$verb' (run, require, resolve, wait-for, wait-process, mark, merge)" }
+    }
+}
+
+# $true when story <Id> of <Spec> is done in the workspace (its story file's frontmatter).
+function Test-LaneStoryDone([string] $Workspace, [string] $Spec, [string] $Id) {
+    $f = Get-ChildItem (Join-Path $Workspace "_bmad-output/specs/$Spec/stories") -Filter "$Id-*.md" -ErrorAction SilentlyContinue | Select-Object -First 1
+    [bool]($f -and ((Get-Content $f.FullName -TotalCount 8) -match "status: '?done"))
+}
+
+function Get-LaneSummaryFile([string] $StateDir) { Join-Path $StateDir 'summary.txt' }
+
+# The default state folder is the one today's queue scripts use, so their Monitor filter keeps reading the same file.
+function Get-LaneDefaultStateDir { Join-Path $env:TEMP 'nn-s8/q-1114' }
+
+# ---------------------------------------------------------------------------------------------------- bmad-loop runs
+
+function ConvertFrom-LaneEpoch([double] $Ts) { [DateTimeOffset]::FromUnixTimeMilliseconds([long]($Ts * 1000)).LocalDateTime }
+
+# The newest run of a workspace: @{ Id; Dir; State (parsed state.json); Live (the engine process is alive) }, or $null.
+function Get-LaneLatestRun([Parameter(Mandatory)] [string] $Workspace) {
+    $runs = Join-Path $Workspace '.bmad-loop/runs'
+    if (-not (Test-Path $runs)) { return $null }
+    $dir = Get-ChildItem $runs -Directory | Where-Object { Test-Path (Join-Path $_.FullName 'state.json') } | Sort-Object Name | Select-Object -Last 1
+    if (-not $dir) { return $null }
+    $state = try { Get-Content (Join-Path $dir.FullName 'state.json') -Raw | ConvertFrom-Json } catch { return $null }
+    $live = $false
+    $pf = Join-Path $dir.FullName 'engine.pid'
+    if (Test-Path $pf) { $t = (Get-Content $pf -Raw).Trim(); if ($t -match '^(\d+)\b') { $live = [bool](Get-Process -Id ([int]$Matches[1]) -ErrorAction SilentlyContinue) } }   # "<pid> <start epoch>"
+    [pscustomobject]@{ Id = $dir.Name; Dir = $dir.FullName; State = $state; Live = $live }
+}
+
+# What a run's journal says about its current story: @{ Story; Stage; Session; Attempt; Since; Tokens (weighted, ended sessions); Ended (run-complete) }.
+function Get-LaneRunProgress([Parameter(Mandatory)] [string] $RunDir) {
+    $j = Join-Path $RunDir 'journal.jsonl'
+    $r = [ordered]@{ Story = $null; Stage = $null; Session = $null; Attempt = $null; Since = $null; Tokens = 0; Ended = $false }
+    if (-not (Test-Path $j)) { return [pscustomobject]$r }
+    foreach ($line in (Get-Content $j)) {
+        $e = try { $line | ConvertFrom-Json } catch { continue }
+        switch ($e.kind) {
+            'story-start' { $r.Story = "$($e.story_key)"; $r.Since = ConvertFrom-LaneEpoch $e.ts; $r.Tokens = 0; $r.Stage = $null; $r.Session = $null; $r.Attempt = $null }
+            'story-done' { $r.Stage = 'done' }
+            'session-start' {
+                $r.Session = "$($e.task_id)"; $r.Stage = "$($e.role)"
+                if ($e.task_id -match '-(\d+)$') { $r.Attempt = [int]$Matches[1] }
+            }
+            'session-end' { if ($e.tokens_weighted) { $r.Tokens += [long]$e.tokens_weighted } }
+            'run-complete' { $r.Ended = $true }
+        }
+    }
+    [pscustomobject]$r
+}
+
+# The title of story <Id> in <SpecFolder>\stories.yaml (a plain scan, no YAML parser).
+function Get-LaneStoryTitle([string] $SpecFolder, [string] $Id) {
+    $f = Join-Path $SpecFolder 'stories.yaml'
+    if (-not (Test-Path $f)) { return $null }
+    $inEntry = $false
+    foreach ($l in (Get-Content $f)) {
+        if ($l -match '^- id:\s*"?([^"\s]+)"?\s*$') { $inEntry = ($Matches[1] -eq $Id); continue }
+        if ($inEntry -and $l -match '^\s+title:\s*"?(.*?)"?\s*$') { return $Matches[1] }
+    }
+    $null
+}
+
+# ---- Helpers for merge.ps1, guard.ps1 and tools/ci/publish.ps1 (workflow tooling stories 4-6) ----
+
 # Helpers for tools/lanes/merge.ps1 (dot-sourced). Nothing here writes outside the repo or the merge worktree.
 
 $script:AppendOnlyLeaves = @('deferred-work.md', 'mod-repo-merges.md', '.memlog.md')

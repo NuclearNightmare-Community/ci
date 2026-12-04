@@ -173,6 +173,76 @@ function Set-JsonVersion([string] $text, [string] $old, [string] $new) {
 }
 
 # ---------------------------------------------------------------------------------------------------------------
+# The next version (one rule for prepare.ps1, next-version.ps1 and the dev stamp)
+# ---------------------------------------------------------------------------------------------------------------
+
+# A candidate version that is free: no local tag and, when the remote can be read, no tag there either (-Offline
+# skips the remote). Returns @{ Version; Notes }.
+function Select-FreeVersion([string] $dir, [string] $remote, [string] $start, [switch] $Offline) {
+    $cand = $start; $notes = @(); $check = (-not $Offline) -and [bool]$remote
+    for ($n = 0; $n -lt 200; $n++) {
+        $t = "v$cand"; $taken = $null
+        if (Get-TagCommit $dir $t) { $taken = 'a local tag' }
+        elseif ($check) {
+            $ri = Get-RemoteTagInfo $dir $remote $t
+            if (-not $ri.Ok) { $notes += "remote not read ($($ri.Message)); its tags were not checked"; $check = $false }
+            elseif ($ri.Exists) { $taken = 'on the remote' }
+        }
+        if (-not $taken) { return @{ Version = $cand; Notes = $notes } }
+        $notes += "$t is taken ($taken)"
+        $cand = Step-Semver $cand 'patch'
+    }
+    Refuse "no free version after $start"
+}
+
+# The highest v<semver> tag merged into HEAD of $repo: @{ Tag; Version }, or $null when there is none.
+function Get-LastReleaseTag([string] $repo) {
+    $tags = Get-Git $repo @('tag', '--list', 'v*', '--merged', 'HEAD')
+    $best = $null
+    foreach ($t in @($tags)) {
+        $t = "$t".Trim()
+        if ($t -cmatch '^v(.+)$' -and (ConvertTo-SemverParts $Matches[1]) -and -not (ConvertTo-SemverParts $Matches[1]).Pre) {
+            if (-not $best -or (Compare-Semver $Matches[1] $best.Version) -gt 0) { $best = @{ Tag = $t; Version = $Matches[1] } }
+        }
+    }
+    $best
+}
+
+# THE rule for the version a repo's next release gets (tools/release/README.md "Versions"): the last release's version,
+# stepped by the [Unreleased] block of its changelog (Added or Changed raise the minor, any other entry the patch),
+# then moved past any tag that is taken locally or on the remote. mod.json is not an input: a story never bumps it.
+# Returns @{ Pending; Version; Bump; Feature; Other; Notes }. Pending is $false when [Unreleased] holds no entry (nothing
+# would be released); Version is then the last release's. -Remote is a remote name or URL ($null: local tags only).
+function Get-NextVersion([string] $Repo, [string] $LastVersion, [string] $ChangelogText, [string] $Remote, [switch] $Offline) {
+    if (-not (ConvertTo-SemverParts $LastVersion)) { Refuse "'$LastVersion' is not a semver version" }
+    $info = if ($ChangelogText) { Get-UnreleasedInfo $ChangelogText } else { @{ Found = $false; Entries = 0; Feature = 0; Other = 0 } }
+    if (-not $info.Found -or $info.Entries -eq 0) {
+        return @{ Pending = $false; Version = $LastVersion; Bump = $null; Feature = 0; Other = 0; Notes = @() }
+    }
+    $bump = if ($info.Feature -gt 0) { 'minor' } else { 'patch' }
+    $free = Select-FreeVersion $Repo $Remote (Step-Semver $LastVersion $bump) -Offline:$Offline
+    @{ Pending = $true; Version = $free.Version; Bump = $bump; Feature = $info.Feature; Other = $info.Other; Notes = @($free.Notes) }
+}
+
+# The workspace a mod repo belongs to, found from the repo's git common dir (<ws>/mods/<name>/.git, also from a
+# worktree of it): the folder two levels above the main checkout, when that checkout sits in a folder named mods and
+# <ws>/tools/release/<tool> exists. $null otherwise (CI, a release clone): callers then do without it.
+function Find-WorkspaceTool([string] $repo, [string] $tool) {
+    $c = Get-Git $repo @('rev-parse', '--path-format=absolute', '--git-common-dir')
+    if (-not $c) { return $null }
+    $checkout = Split-Path ([IO.Path]::GetFullPath("$($c[0])".Trim()))
+    $mods = Split-Path $checkout
+    if (-not $mods -or (Split-Path $mods -Leaf) -cne 'mods') { return $null }
+    $p = Join-Path (Split-Path $mods) "tools/release/$tool"
+    if (Test-Path -LiteralPath $p -PathType Leaf) { $p } else { $null }
+}
+
+# The minimum a dependsOn version text names (">=X.Y.Z", "^X.Y.Z" or "X.Y.Z"), or $null.
+function Get-NeedMinimum([string] $text) {
+    if ($text -cmatch '^(?:>=|\^)?(\d+\.\d+\.\d+)$') { $Matches[1] } else { $null }
+}
+
+# ---------------------------------------------------------------------------------------------------------------
 # Remote tags (read-only) and gh
 # ---------------------------------------------------------------------------------------------------------------
 
