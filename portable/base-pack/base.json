@@ -5,8 +5,8 @@
   "repo": "NuclearNightmare-Community/base",
   "license": "MIT",
   "game": {
-    "version": "V8.3",
-    "build": "26967657"
+    "version": "V8.3.3",
+    "build": "27145386"
   },
   "ue4ss": {
     "tag": "v3.0.1-1181-g83330635",

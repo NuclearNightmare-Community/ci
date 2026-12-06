@@ -514,6 +514,17 @@ function Test-ModMapPackage {
     return @()
 }
 
+# Test-ModGameUnverified $x -> $null when $x is the string 'allow' (case-sensitive), else
+#   "game.unverified: '<x>' is not 'allow' (leave it out for the default)". Call it only when the field is present
+# (a present null is refused). Outside the '# BEGIN modid' block on purpose: the block is copied byte for byte into
+# verify.ps1 and base-pack/Install-NNMods.ps1; verify.ps1 applies the same rule inline (keep them in step).
+function Test-ModGameUnverified {
+    param([AllowNull()] $Value)
+    if ($Value -is [string] -and $Value -ceq 'allow') { return $null }
+    $shown = if ($null -eq $Value) { 'null' } elseif ($Value -is [string] -or $Value -is [ValueType]) { "$Value" } else { $Value.GetType().Name }
+    return "game.unverified: '$shown' is not 'allow' (leave it out for the default)"
+}
+
 # Test-ModJson -Mod <parsed mod.json> -Builtins <UE4SS built-in mod names> [-TagVersion <version>] [-Root <folder>]
 #   -> @{ Errors = string[]; DependsOn = object[]; Screenshots = object[]; Icon = hashtable or $null }
 # Every rule release.ps1 applies to a mod.json (release-process.md, mod-ids.md), in the order errors are added:
@@ -563,6 +574,9 @@ function Test-ModJson {
     if (-not (& $has $Mod 'game') -or -not (& $isObj $g) -or -not (& $has $g 'version') -or -not (& $has $g 'build') -or
         $g.version -isnot [string] -or $g.build -isnot [string] -or -not $g.version -or -not $g.build) {
         $errors.Add('mod.json field game: missing or not {version, build} non-empty strings')
+    } elseif (& $has $g 'unverified') {
+        $gu = Test-ModGameUnverified $g.unverified
+        if ($gu) { $errors.Add("mod.json field $gu") }
     }
     if (-not $bad['ue4ss'] -and $Mod.ue4ss -cne $PinnedUe4ss) { $errors.Add("mod.json field ue4ss: '$($Mod.ue4ss)' is not the pinned $PinnedUe4ss") }
     if (& $has $Mod 'displayName') {

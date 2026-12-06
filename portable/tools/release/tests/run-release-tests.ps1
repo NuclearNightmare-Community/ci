@@ -548,6 +548,11 @@ try {
         'bad name'          = @{ Mod = @{ name = 'Fix ture' }; want = 'mod.json field name' }
         'missing game'      = @{ Mod = @{ game = $null }; want = 'mod.json field game' }
         'empty game build'  = @{ Mod = @{ game = [ordered]@{ version = 'V8.1.2'; build = '' } }; want = 'mod.json field game' }
+        'unverified deny'   = @{ Mod = @{ game = [ordered]@{ version = 'V8.1.2'; build = '1'; unverified = 'deny' } }; want = "mod.json field game.unverified: 'deny' is not 'allow' (leave it out for the default)" }
+        'unverified Allow'  = @{ Mod = @{ game = [ordered]@{ version = 'V8.1.2'; build = '1'; unverified = 'Allow' } }; want = "mod.json field game.unverified: 'Allow' is not 'allow'" }
+        'unverified empty'  = @{ Mod = @{ game = [ordered]@{ version = 'V8.1.2'; build = '1'; unverified = '' } }; want = "mod.json field game.unverified: '' is not 'allow'" }
+        'unverified true'   = @{ Mod = @{ game = [ordered]@{ version = 'V8.1.2'; build = '1'; unverified = $true } }; want = "mod.json field game.unverified: 'True' is not 'allow'" }
+        'unverified null'   = @{ Mod = @{ game = [ordered]@{ version = 'V8.1.2'; build = '1'; unverified = $null } }; want = "mod.json field game.unverified: 'null' is not 'allow'" }
         'dependsOn object'  = @{ Mod = @{ dependsOn = [ordered]@{ id = 'nucleus' } }; want = 'mod.json field dependsOn' }
         'missing dependsOn' = @{ Mod = @{ dependsOn = $null }; want = 'mod.json field dependsOn' }
         'missing description' = @{ Mod = @{ description = $null }; want = 'mod.json field description: missing or not a string' }
@@ -577,6 +582,36 @@ try {
             Release (Std $r 'v0.1.0' $d)
             Expect-Refused $p $b.want $d.Out $d.Work
         }
+    }
+    Step 'game.unverified allow: the entry carries it; index add and verify.ps1 accept it' {
+        param($p)
+        $r = New-Fixture 'unv' -Mod @{ game = [ordered]@{ version = 'V8.1.2'; build = '1'; unverified = 'allow' } }
+        $d = Dirs 'unv'
+        Release (Std $r 'v0.1.0' $d)
+        Expect $p 0 'release: '
+        $ef = Join-Path $d.Out 'fixture-0.1.0.entry.json'
+        if (-not (Test-Path $ef)) { $p.Add('no entry'); return }
+        $g = (Get-Content $ef -Raw | ConvertFrom-Json).versions[0].game
+        if ($g.unverified -cne 'allow') { $p.Add("entry game: $($g | ConvertTo-Json -Compress)") }
+        $cat = Join-Path $tmp 'catalog-unv'
+        $null = New-Item -ItemType Directory $cat
+        Run $cat $indexTool @('add', '-Entry', $ef); Expect $p 0 'added: nuclearnightmare-community.fixture 0.1.0'
+        Run $cat $indexTool @('sign-index', '-SecretKey', $sec, '-TrustedKeys', $trustFile, '-Minisign', $Minisign); Expect $p 0 'signed: '
+        Run $cat $verify @('-Index', 'index.json', '-Package', (Join-Path $d.Out 'fixture-0.1.0.zip'), '-Id', 'nuclearnightmare-community.fixture', '-Version', '0.1.0', '-TrustedKeys', $trustFile, '-Minisign', $Minisign)
+        Expect $p 0 'outcome: ok'
+        # A bad value in an index signed anyway: verify.ps1 says invalid-index.
+        $cat2 = Join-Path $tmp 'catalog-unv2'
+        $null = New-Item -ItemType Directory $cat2
+        Run $cat2 $indexTool @('add', '-Entry', $ef); Expect $p 0 'added: '
+        $ixp = Join-Path $cat2 'index.json'
+        $raw = Get-Content $ixp -Raw
+        if ($raw -cnotmatch '"unverified":\s*"allow"') { $p.Add('index lacks unverified'); return }
+        Set-Content -LiteralPath $ixp -Value ($raw -creplace '"unverified":\s*"allow"', '"unverified": "deny"') -Encoding utf8NoBOM -NoNewline
+        # index.ps1 sign-index refuses an invalid index, so sign by hand.
+        $null = & $Minisign -S -s $sec -m $ixp -x "$ixp.minisig" -t "serial=$((Get-Content $ixp -Raw | ConvertFrom-Json).serial)" 2>&1
+        if ($LASTEXITCODE -ne 0) { $p.Add('minisign failed'); return }
+        Run $cat2 $verify @('-Index', 'index.json', '-Package', (Join-Path $d.Out 'fixture-0.1.0.zip'), '-Id', 'nuclearnightmare-community.fixture', '-Version', '0.1.0', '-TrustedKeys', $trustFile, '-Minisign', $Minisign)
+        if (-not (($script:last | Where-Object { $_ -match "^outcome: invalid-index" }) -and ($script:last | Where-Object { $_ -match "game\.unverified: 'deny' is not 'allow'" }))) { $p.Add("no invalid-index: $($script:last -join ' | ')") }
     }
     # --- screenshots ------------------------------------------------------------------------------------
     $twoShots = @([ordered]@{ file = 'docs/shots/map.png'; caption = 'The map with markers' }, [ordered]@{ file = 'docs/Shot2.JPEG'; caption = 'A marker up close' })
@@ -938,6 +973,81 @@ try {
         $d = Dirs 'bmjson'
         Release (Std $r 'v0.1.0' $d)
         Expect-Refused $p 'mod.json is not valid JSON' $d.Out $d.Work
+    }
+
+    # --- dev path: -Dev <commit> builds an untagged commit into a dev folder; the outputs can't be published ----------
+    $devRepo = New-Fixture 'devrepo'
+    Write-Bytes (Join-Path $devRepo 'README.txt') (Utf8 "changed after the tag`n")
+    Fix-Git $devRepo commit -q -a -m 'after the tag'
+    $devCommit = (git -C $devRepo rev-parse HEAD).Trim()
+    $dev7 = $devCommit.Substring(0, 7)
+    $devVer = "0.1.0-dev.$dev7"
+    $devd = Dirs 'dev'
+    $devZip = Join-Path $devd.Out "fixture-$devVer.zip"
+    $devEntry = Join-Path $devd.Out "fixture-$devVer.entry.json"
+
+    Step 'dev: an untagged commit builds the zip and entry with the dev version, devBuild, and the same files as a release' {
+        param($p)
+        Release @{ Repo = $devRepo; Dev = $devCommit; OutDir = $devd.Out; WorkDir = $devd.Work; Instance = $instNo }
+        Expect $p 0 'release: '
+        if ($script:last[0] -cne "release: nuclearnightmare-community.fixture $devVer from $devRepo at commit $devCommit") { $p.Add("line 0 '$($script:last[0])'") }
+        if (-not ($script:last -ccontains 'dev build: not publishable (index.ps1 and verify.ps1 refuse it)')) { $p.Add('no "dev build: not publishable" line') }
+        if (-not (Test-Path $devZip) -or -not (Test-Path $devEntry)) { $p.Add("missing $devZip or $devEntry"); return }
+        $names = Zip-List $devZip | ForEach-Object { $_.Split('|')[0] }
+        if (($names -join ',') -cne ($expected -join ',')) { $p.Add("zip entries: $($names -join ', ')") }
+        $f = Get-Content $devEntry -Raw | ConvertFrom-Json -DateKind String -Depth 64
+        $v = $f.versions[0]
+        if ($v.version -cne $devVer -or $v.devBuild -cne $devCommit) { $p.Add("version '$($v.version)' devBuild '$($v.devBuild)'") }
+        if ($v.url -cne "https://github.com/NuclearNightmare-Community/fixture/releases/download/v$devVer/fixture-$devVer.zip") { $p.Add("url $($v.url)") }
+        if ((Zip-Text $devZip 'NuclearNightmare/Binaries/Win64/ue4ss/Mods/Fixture/mod.json') -cne [IO.File]::ReadAllText((Join-Path $devRepo 'mod.json'))) { $p.Add('the zip mod.json differs from the commit mod.json') }
+        if (Test-Path $devd.Work) { $p.Add('work folder left behind') }
+    }
+    Step 'dev: index.ps1 add refuses the dev entry (version and devBuild each) and creates no index' {
+        param($p)
+        $cat = Join-Path $tmp 'devcat'
+        $null = New-Item -ItemType Directory $cat
+        Run $cat $indexTool @('add', '-Entry', $devEntry)
+        Expect $p 1 'refused: '
+        if (-not "$($script:last[0])".Contains('is a dev build')) { $p.Add("reason: $($script:last[0])") }
+        if (Test-Path (Join-Path $cat 'index.json')) { $p.Add('index.json was created') }
+        # devBuild alone (a plain version) is refused too.
+        $e = Get-Content $devEntry -Raw | ConvertFrom-Json -DateKind String -Depth 64
+        $e.versions[0].version = '0.1.0'
+        $e.versions[0].url = 'https://github.com/NuclearNightmare-Community/fixture/releases/download/v0.1.0/fixture-0.1.0.zip'
+        $only = Join-Path $tmp 'devbuild-only.entry.json'
+        $e | ConvertTo-Json -Depth 64 | Set-Content $only -Encoding utf8NoBOM
+        Run $cat $indexTool @('add', '-Entry', $only)
+        Expect $p 1 'refused: '
+        if (-not "$($script:last[0])".Contains('is a dev build')) { $p.Add("devBuild-only reason: $($script:last[0])") }
+    }
+    Step 'dev: verify.ps1 rejects a signed index that lists a dev version (dev-build)' {
+        param($p)
+        $cat = Join-Path $tmp 'devverify'
+        $null = New-Item -ItemType Directory $cat
+        Run $cat $indexTool @('add', '-Entry', $entryFile); Expect $p 0 'added: '
+        Run $cat $indexTool @('bump'); Expect $p 0 'serial: 1'
+        $ixPath = Join-Path $cat 'index.json'
+        $text = (Get-Content $ixPath -Raw).Replace('"version": "0.1.0"', "`"version`": `"$devVer`"")
+        Set-Content $ixPath $text -Encoding utf8NoBOM
+        $null = & $Minisign -S -s $sec -m $ixPath -x "$ixPath.minisig" 2>&1
+        Run $cat $verify @('-Index', 'index.json', '-TrustedKeys', $trustFile, '-Minisign', $Minisign)
+        Expect $p 1 'outcome: dev-build'
+    }
+    Step 'dev: refused: -Tag with -Dev; neither; a non-hex or unknown commit; an -OutDir in build/release; no outputs' {
+        param($p)
+        $d = Dirs 'devref'
+        Release @{ Repo = $devRepo; Dev = $devCommit; Tag = 'v0.1.0'; OutDir = $d.Out; WorkDir = $d.Work; Instance = $instNo }
+        Expect-Refused $p 'mutually exclusive' $d.Out $d.Work
+        Release @{ Repo = $devRepo; OutDir = $d.Out; WorkDir = $d.Work; Instance = $instNo }
+        Expect-Refused $p '-Tag v<version>' $d.Out $d.Work
+        Release @{ Repo = $devRepo; Dev = 'main'; OutDir = $d.Out; WorkDir = $d.Work; Instance = $instNo }
+        Expect-Refused $p 'is not 7-40 lowercase hex' $d.Out $d.Work
+        Release @{ Repo = $devRepo; Dev = '0123456789abcdef'; OutDir = $d.Out; WorkDir = $d.Work; Instance = $instNo }
+        Expect-Refused $p 'is not a commit' $d.Out $d.Work
+        $rel = Join-Path (Split-Path (Split-Path (Split-Path $PSScriptRoot))) 'build/release/dev-refusal-test'
+        Release @{ Repo = $devRepo; Dev = $devCommit; OutDir = $rel; WorkDir = $d.Work; Instance = $instNo }
+        Expect-Refused $p 'never go to build/release' $null $d.Work
+        if (Test-Path -LiteralPath $rel) { $p.Add("the refusal created $rel") }
     }
 } finally {
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue

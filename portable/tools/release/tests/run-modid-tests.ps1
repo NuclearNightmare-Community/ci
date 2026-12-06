@@ -215,6 +215,23 @@ foreach ($c in $doc.cases) {
         if ((Test-ModJson -Mod $null).Errors[0] -cne 'mod.json is not a JSON object') { $problems.Add('a non-object is not refused') }
     }
 
+    Step 'Test-ModJson: game.unverified is absent or exactly "allow"' {
+        param($problems)
+        $builtins = Get-Ue4ssBuiltinMods -BaseJson (Join-Path $root 'base-pack/base.json')
+        $tpl = '{"id":"NuclearNightmare-Community.Fixture","name":"Fixture","version":"0.3.0","description":"A fixture mod.","categories":["qol"],"scope":"client","game":{"version":"V8.3.3","build":"27145386"@U@},"ue4ss":"' + $PinnedUe4ss + '","dependsOn":[]}'
+        $ok = $tpl.Replace('@U@', ',"unverified":"allow"'), $tpl.Replace('@U@', '')
+        foreach ($j in $ok) {
+            $r = Test-ModJson -Mod ($j | ConvertFrom-Json) -Builtins $builtins
+            if ($r.Errors.Count) { $problems.Add("good mod.json refused: $($r.Errors -join '; ')") }
+        }
+        $cases = [ordered]@{ '"deny"' = 'deny'; '"Allow"' = 'Allow'; '""' = ''; 'true' = 'True'; '1' = '1'; 'null' = 'null'; '{"a":1}' = 'PSCustomObject' }
+        foreach ($k in $cases.Keys) {
+            $r = Test-ModJson -Mod ($tpl.Replace('@U@', ",`"unverified`":$k") | ConvertFrom-Json) -Builtins $builtins
+            $want = "mod.json field game.unverified: '$($cases[$k])' is not 'allow' (leave it out for the default)"
+            if ($r.Errors.Count -ne 1 -or $r.Errors[0] -cne $want) { $problems.Add("unverified $k -> $($r.Errors -join '; ')") }
+        }
+    }
+
     # spec-mod-manager-v2 categories.md: description 1-280 plain characters; categories 1-3 distinct known ids.
     Step 'Test-ModDescription and Test-ModCategories' {
         param($problems)

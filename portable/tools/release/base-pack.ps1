@@ -56,6 +56,13 @@
        commit's time, so the same inputs give the same bytes). Printed as linux-installer:, linux-installer-sha256:,
        linux-deb: and linux-deb-sha256: after size:. Not catalog packages; prepare.ps1 hands them out with the zip.
 
+  Dev path: -Dev <commit> (7-40 hex digits of a commit in -Repo) instead of -Tag builds from an untagged commit. base.json's
+  version at that commit is taken as is and the dev version <base.json version>-dev.<sha7> goes in every file name, the
+  README, the zip's installer, the .deb and both entries (the entries' versions also carry "devBuild": "<full commit>");
+  the outputs go to <workspace>\build\dev (never build\release; an -OutDir in a build\release folder is refused).
+  index.ps1 add and verify.ps1 refuse them, so they can never be published; the kit's make-zip.ps1 takes such a base
+  pack only with -DevBasePack. -NucleusZip and -ModManagerZip can be dev builds of release.ps1 -Dev.
+
   Never pushes, uploads, tags or fetches anything, never launches the game.
   Exit 0 on success, 1 on any refusal with one line "refused: <reason>"; a refusal leaves no zip or entry
   file behind. Rules: _bmad-output/specs/spec-distribution-v0/packages.md, index-format.md and
@@ -67,6 +74,7 @@
 #>
 param(
     [string] $Tag,
+    [string] $Dev,
     [string] $NucleusZip,
     [string] $ModManagerZip,
     [string] $Repo,
@@ -292,16 +300,47 @@ try {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
 
     # --- inputs ----------------------------------------------------------------------------------------
-    if (-not $Tag) { Refuse '-Tag v<version> is required' }
+    if ($Tag -and $Dev) { Refuse '-Tag and -Dev are mutually exclusive' }
+    if (-not $Tag -and -not $Dev) { Refuse '-Tag v<version> (or -Dev <commit>) is required' }
+    if ($Dev -and $Dev -cnotmatch '^[0-9a-f]{7,40}\z') { Refuse "-Dev '$Dev' is not 7-40 lowercase hex digits of a commit" }
     if (-not $NucleusZip) { Refuse '-NucleusZip <nucleus-x.y.z.zip from release.ps1> is required' }
     if (-not $ModManagerZip) { Refuse '-ModManagerZip <mod-manager-x.y.z.zip from release.ps1> is required' }
     $Repo = if ($Repo) { FullPath $Repo } else { $workspace }
     if (-not (Test-Path -LiteralPath $Repo -PathType Container)) { Refuse "-Repo is not a folder: $Repo" }
     $prefix = Invoke-Git $Repo @('rev-parse', '--show-prefix') "-Repo is not a git repo: $Repo"
     if ("$prefix".Trim()) { Refuse "-Repo is not the root of its git repo (it is $("$prefix".Trim()) inside one): $Repo" }
-    if ($Tag -cnotmatch '^v(.+)\z' -or $Matches[1] -cnotmatch $SemverRx) { Refuse "-Tag '$Tag' is not v<semver>" }
-    $version = $Tag.Substring(1)
-    $OutDir = if ($OutDir) { FullPath $OutDir } else { Join-Path $workspace 'build\release' }
+    if (-not $Dev -and ($Tag -cnotmatch '^v(.+)\z' -or $Matches[1] -cnotmatch $SemverRx)) { Refuse "-Tag '$Tag' is not v<semver>" }
+    $version = if ($Dev) { $null } else { $Tag.Substring(1) }   # a dev build's version is known once base.json is read
+    $OutDir = if ($OutDir) { FullPath $OutDir } elseif ($Dev) { Join-Path $workspace 'build\dev' } else { Join-Path $workspace 'build\release' }
+    if ($Dev) {
+        $roots = @($workspace)
+        if (Test-Path -LiteralPath (Join-Path $workspace '.git')) {
+            $mainRoot = (Invoke-Git $workspace @('worktree', 'list', '--porcelain') "git worktree list failed in $workspace")[0] -replace '^worktree ', ''
+            $roots += [IO.Path]::GetFullPath($mainRoot)
+        }
+        foreach ($r in $roots) {
+            $rel = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath((Join-Path $r 'build\release')))
+            $o = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($OutDir))
+            if ($o -ieq $rel -or $o.StartsWith($rel + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+                Refuse "-Dev outputs never go to build\release ($OutDir); use build\dev or another folder"
+            }
+        }
+        $commit = Invoke-Git $Repo @('rev-parse', '--verify', '--quiet', "$Dev^{commit}") '' -Soft
+        if (-not $commit) { Refuse "-Dev $Dev is not a commit in $Repo" }
+        $commit = "$($commit[0])".Trim()
+        $devSuffix = "-dev.$($commit.Substring(0, 7))"
+        $Tag = "dev-$($commit.Substring(0, 7))"   # names messages only; replaced by v<dev version> once base.json is read
+    }
+    if ($Dev) {
+        # base.json's version at the commit (read again below, from the same archive, for the full checks).
+        $bj = & git -C $Repo -c core.autocrlf=false show "${commit}:base-pack/base.json" 2>$null
+        if ($LASTEXITCODE -ne 0) { Refuse "no base-pack/base.json at commit $commit in $Repo" }
+        $bv = try { ("$($bj -join "`n")" | ConvertFrom-Json).version } catch { $null }
+        if ($bv -isnot [string] -or $bv -cnotmatch $SemverRx) { Refuse "base.json at commit $commit has no semver version" }
+        $baseVersion = $bv
+        $version = "$bv$devSuffix"
+        $Tag = "v$version"
+    }
     # Outputs of an earlier run go now, so a refusal leaves no zip or entry behind.
     # File names use the ids' mod parts (mod-ids.md, "File names").
     $basePart = Get-ModPart $BaseId
@@ -319,9 +358,11 @@ try {
         if (Test-Path -LiteralPath $o) { Refuse "could not delete the earlier output $o" }
     }
 
-    $commit = Invoke-Git $Repo @('rev-parse', '--verify', '--quiet', "refs/tags/$Tag^{commit}") '' -Soft
-    if (-not $commit) { Refuse "-Tag $Tag is not a tag in $Repo" }
-    $commit = "$($commit[0])".Trim()
+    if (-not $Dev) {
+        $commit = Invoke-Git $Repo @('rev-parse', '--verify', '--quiet', "refs/tags/$Tag^{commit}") '' -Soft
+        if (-not $commit) { Refuse "-Tag $Tag is not a tag in $Repo" }
+        $commit = "$($commit[0])".Trim()
+    }
     $commitTime = [long]"$((Invoke-Git $Repo @('log', '-1', '--format=%ct', $commit) "git log failed in $Repo")[0])".Trim()
     if ($GitHubRepo -and $GitHubRepo -cnotmatch $RepoRx) { Refuse "-GitHubRepo '$GitHubRepo' is not <owner>/<name>" }
     $Ue4ssZip = if ($Ue4ssZip) { FullPath $Ue4ssZip } else { Join-Path $workspace "tools\_downloads\ue4ss-1181-g83330635\UE4SS_$PinnedUe4ss.zip" }
@@ -350,7 +391,8 @@ try {
         if (-not (Has $base $f) -or -not (IsStr $base.$f)) { Refuse "base.json field ${f}: missing or not a non-empty string" }
     }
     if ((ConvertTo-ModId $base.id).Id -cne $BaseId) { Refuse "base.json field id: '$($base.id)' is not $BaseId" }
-    if ($base.version -cne $version) { Refuse "base.json version $($base.version) does not match tag $Tag (version $version)" }
+    if ($Dev) { if ($base.version -cne $baseVersion) { Refuse "base.json version $($base.version) is not the $baseVersion read at the start" } }
+    elseif ($base.version -cne $version) { Refuse "base.json version $($base.version) does not match tag $Tag (version $version)" }
     if ($base.repo -cnotmatch $RepoRx) { Refuse "base.json field repo: '$($base.repo)' is not <owner>/<name>" }
     if (-not (Has $base 'license')) { Refuse 'base.json field license: missing (a string or null)' }
     if ($null -ne $base.license -and -not (IsStr $base.license)) { Refuse 'base.json field license: not a non-empty string or null' }
@@ -624,6 +666,7 @@ try {
                 changelog_url = "https://github.com/$repoName/releases/tag/$Tag"; attestation = $null
             })
     }
+    if ($Dev) { $entry.versions[0].devBuild = $commit }
     Write-Json $entryTmp $entry
     if ($exe) {
         $instEntry = [ordered]@{
@@ -638,6 +681,7 @@ try {
                     changelog_url = "https://github.com/$repoName/releases/tag/$Tag"; attestation = $null
                 })
         }
+        if ($Dev) { $instEntry.versions[0].devBuild = $commit }
         $instEntryTmp = "$instEntryFile.partial"
         $partials.Add($instEntryTmp)
         Remove-Item -LiteralPath $instEntryTmp -Force -ErrorAction SilentlyContinue
@@ -658,7 +702,8 @@ try {
     Move-Item -LiteralPath $entryTmp -Destination $entryFile -Force
     $exitCode = 0   # outputs complete: a caller that stops reading early must not delete them
 
-    "base: $BaseId $version from $Repo at $Tag ($commit)"
+    "base: $BaseId $version from $Repo at $(if ($Dev) { "commit $commit" } else { "$Tag ($commit)" })"
+    if ($Dev) { 'dev build: not publishable (index.ps1 and verify.ps1 refuse it)' }
     "contains: $CoreId $nucleusVersion"
     "contains: $MmId $mmVersion"
     "zip: $zipFile"

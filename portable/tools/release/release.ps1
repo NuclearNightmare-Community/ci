@@ -34,6 +34,13 @@
        The icon is written unchanged as <OutDir>/<mod>-<version>-icon.png, the entry's version carries it as
        icon {url, sha256, size}, and an "icon: <path>" line is printed; without one the entry has no icon field.
 
+  Dev path: -Dev <commit> (7-40 hex digits, a commit reachable from a ref of -Repo) instead of -Tag builds an untagged
+  commit. The clone is checked out at that commit, mod.json's version there is taken as is (no tag to match), and the
+  outputs go to <workspace>/build/dev (never build/release; an -OutDir inside a build/release folder is refused) with
+  the version <mod.json version>-dev.<sha7> in the zip's and the entry's names and in the entry's version. The entry's
+  version carries "devBuild": "<full commit>"; index.ps1 add and verify.ps1 refuse it, so a dev build can never be
+  published. The zip's own files are the same as a release of that commit. Everything else above applies.
+
   The GitHub repo is -GitHubRepo, else the origin remote's, else NuclearNightmare-Community/<mod> for an id in
   the nuclearnightmare-community namespace; any other namespace needs -GitHubRepo or a GitHub origin.
 
@@ -53,6 +60,7 @@
 param(
     [string] $Repo,
     [string] $Tag,
+    [string] $Dev,
     [hashtable] $BuildArgs = @{},
     [string] $OutDir,
     [string] $WorkDir,
@@ -142,16 +150,27 @@ $exitCode = 1
 try {
     # --- inputs ----------------------------------------------------------------------------------------
     if (-not $Repo) { Refuse '-Repo <mod repo> is required' }
-    if (-not $Tag) { Refuse '-Tag v<version> is required' }
+    if ($Tag -and $Dev) { Refuse '-Tag and -Dev are mutually exclusive' }
+    if (-not $Tag -and -not $Dev) { Refuse '-Tag v<version> (or -Dev <commit>) is required' }
+    if ($Dev -and $Dev -cnotmatch '^[0-9a-f]{7,40}\z') { Refuse "-Dev '$Dev' is not 7-40 lowercase hex digits of a commit" }
     $Repo = FullPath $Repo
     if (-not (Test-Path -LiteralPath $Repo -PathType Container)) { Refuse "-Repo is not a folder: $Repo" }
     $prefix = Invoke-Git $Repo @('rev-parse', '--show-prefix') "-Repo is not a git repo: $Repo"
     if ("$prefix".Trim()) { Refuse "-Repo is not the root of its git repo (it is $("$prefix".Trim()) inside one): $Repo" }
-    if ($Tag -cnotmatch '^v(.+)\z' -or $Matches[1] -cnotmatch $SemverRx) { Refuse "-Tag '$Tag' is not v<semver>" }
-    $tagVersion = $Tag.Substring(1)
-    $commit = Invoke-Git $Repo @('rev-parse', '--verify', '--quiet', "refs/tags/$Tag^{commit}") "-Tag $Tag is not a tag in $Repo" -Soft
-    if (-not $commit) { Refuse "-Tag $Tag is not a tag in $Repo" }
-    $commit = "$($commit[0])".Trim()
+    if ($Dev) {
+        $commit = Invoke-Git $Repo @('rev-parse', '--verify', '--quiet', "$Dev^{commit}") '' -Soft
+        if (-not $commit) { Refuse "-Dev $Dev is not a commit in $Repo" }
+        $commit = "$($commit[0])".Trim()
+        $devSuffix = "-dev.$($commit.Substring(0, 7))"
+        $Tag = "dev-$($commit.Substring(0, 7))"   # names the work folder and messages only; a dev build has no tag
+        $tagVersion = $null
+    } else {
+        if ($Tag -cnotmatch '^v(.+)\z' -or $Matches[1] -cnotmatch $SemverRx) { Refuse "-Tag '$Tag' is not v<semver>" }
+        $tagVersion = $Tag.Substring(1)
+        $commit = Invoke-Git $Repo @('rev-parse', '--verify', '--quiet', "refs/tags/$Tag^{commit}") "-Tag $Tag is not a tag in $Repo" -Soft
+        if (-not $commit) { Refuse "-Tag $Tag is not a tag in $Repo" }
+        $commit = "$($commit[0])".Trim()
+    }
     $dirty = Invoke-Git $Repo @('status', '--porcelain', '--untracked-files=normal') "git status failed in $Repo"
     if ($dirty.Count) { Refuse "the working tree of $Repo is dirty ($($dirty.Count) entries, first: $("$($dirty[0])".Trim()))" }
     foreach ($k in $BuildArgs.Keys) {
@@ -178,13 +197,29 @@ try {
         Remove-Tree $work
         if (Test-Path -LiteralPath $work) { Refuse "could not delete the stale work folder $work" }
     }
-    $OutDir = if ($OutDir) { FullPath $OutDir } else { Join-Path $workspace 'build/release' }
+    $OutDir = if ($OutDir) { FullPath $OutDir } elseif ($Dev) { Join-Path $workspace 'build/dev' } else { Join-Path $workspace 'build/release' }
+    if ($Dev) {
+        foreach ($r in $workspace, $mainRoot) {
+            $rel = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath((Join-Path $r 'build/release')))
+            $o = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($OutDir))
+            if ($o -ieq $rel -or $o.StartsWith($rel + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+                Refuse "-Dev outputs never go to build/release ($OutDir); use build/dev or another folder"
+            }
+        }
+    }
 
     # --- clone and mod.json -----------------------------------------------------------------------------
     Say "clone: $Repo $Tag -> $work"
     $createdWork = $work
-    $null = & git -c advice.detachedHead=false clone --quiet --no-hardlinks --branch $Tag -- $Repo $work 2>&1
-    if ($LASTEXITCODE -ne 0) { Refuse "git clone of $Tag from $Repo failed (exit $LASTEXITCODE)" }
+    if ($Dev) {
+        $null = & git -c advice.detachedHead=false clone --quiet --no-hardlinks --no-checkout -- $Repo $work 2>&1
+        if ($LASTEXITCODE -ne 0) { Refuse "git clone of $Repo failed (exit $LASTEXITCODE)" }
+        $null = & git -C $work -c advice.detachedHead=false checkout --quiet --detach $commit 2>&1
+        if ($LASTEXITCODE -ne 0) { Refuse "commit $commit is not reachable from a branch or tag of $Repo (exit $LASTEXITCODE)" }
+    } else {
+        $null = & git -c advice.detachedHead=false clone --quiet --no-hardlinks --branch $Tag -- $Repo $work 2>&1
+        if ($LASTEXITCODE -ne 0) { Refuse "git clone of $Tag from $Repo failed (exit $LASTEXITCODE)" }
+    }
     $head = "$((Invoke-Git $work @('rev-parse', 'HEAD') "git rev-parse failed in $work")[0])".Trim()
     if ($head -cne $commit) { Refuse "the clone's HEAD $head is not the tag's commit $commit" }
     $commitTime = [long]"$((Invoke-Git $Repo @('log', '-1', '--format=%ct', $commit) "git log failed in $Repo")[0])".Trim()
@@ -195,7 +230,7 @@ try {
     $mod = Read-Json $modJsonPath 'mod.json'
     # mod.json rules: Test-ModJson in modid.ps1 (shared with the CI repo's check.ps1); refuse on the first.
     $builtins = Get-Ue4ssBuiltinMods -BaseJson (Join-Path $workspace 'base-pack/base.json')
-    $modCheck = Test-ModJson -Mod $mod -Builtins $builtins -TagVersion $tagVersion -Root $work
+    $modCheck = Test-ModJson -Mod $mod -Builtins $builtins -TagVersion $(if ($Dev) { "$($mod.version)" } else { $tagVersion }) -Root $work
     if ($modCheck.Errors.Count) { Refuse $modCheck.Errors[0] }
     $nid = ConvertTo-ModId $mod.id
     $deps = [Collections.Generic.List[object]]::new()
@@ -204,6 +239,7 @@ try {
     $id = $nid.Id
     $modPart = Get-ModPart $id
     $version = $mod.version
+    if ($Dev) { $version += $devSuffix; $Tag = "v$version" }   # the entry's urls name the dev version; index.ps1 refuses them
     # Outputs of an earlier run go now, so a refusal leaves no zip, entry, screenshot or icon behind. Screenshot names
     # are listed exactly (not a wildcard, which could match another version's files).
     $zipFile = Join-Path $OutDir "$modPart-$version.zip"
@@ -379,6 +415,9 @@ try {
                 changelog_url = "https://github.com/$GitHubRepo/releases/tag/$Tag"; attestation = $null
             })
     }
+    if ($Dev) { $entry.versions[0].devBuild = $commit }
+    # Optional author opt-in (Test-ModJson already refused anything but 'allow'); absent stays {version, build} only.
+    if ($mod.game.PSObject.Properties.Name -ccontains 'unverified') { $entry.versions[0].game['unverified'] = $mod.game.unverified }
     # Screenshots: release assets next to the zip, bytes unchanged; listed on the version only when there are any.
     $shotFiles = [Collections.Generic.List[string]]::new()
     $shots = [Collections.Generic.List[object]]::new()
@@ -433,7 +472,8 @@ try {
         Move-Item -LiteralPath "$iconFile.partial" -Destination $iconFile -Force
     }
 
-    "release: $id $version from $Repo at $Tag ($commit)"
+    "release: $id $version from $Repo at $(if ($Dev) { "commit $commit" } else { "$Tag ($commit)" })"
+    if ($Dev) { 'dev build: not publishable (index.ps1 and verify.ps1 refuse it)' }
     "zip: $zipFile"
     "files: $($sorted.Count)"
     "sha256: $sha"

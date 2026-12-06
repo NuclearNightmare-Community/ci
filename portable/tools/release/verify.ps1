@@ -721,6 +721,8 @@ function CheckIndexFile([string] $file, [string] $sigFile) {
                 Fail 'invalid-index' "field $vat.version: missing or not semver"
             }
             $vat = "$at.versions[$($v.version)]"
+            # A dev build (release.ps1 -Dev, base-pack.ps1 -Dev) is never in a catalog (keep in step with index.ps1).
+            if ($v.version -cmatch '-dev\.[0-9a-f]{7}\z' -or (Has $v 'devBuild')) { Fail 'dev-build' "refused: $vat is a dev build" }
             if (-not $seen.Add($v.version)) { Fail 'invalid-index' "field ${vat}: duplicate version" }
             if (-not (Has $v 'url') -or $v.url -isnot [string]) { Fail 'invalid-index' "field $vat.url: missing or not a string" }
             if (-not (Has $v 'sha256') -or $v.sha256 -isnot [string] -or $v.sha256 -cnotmatch $ShaRx) { Fail 'invalid-index' "field $vat.sha256: missing or not 64 hex digits" }
@@ -728,6 +730,12 @@ function CheckIndexFile([string] $file, [string] $sigFile) {
             if ($p.kind -ceq 'mod' -and ($sc = Test-ModScope $v.scope)) { Fail 'invalid-index' "field $vat.$sc" }
             foreach ($f in 'published', 'installable_after') {
                 if ((Has $v $f) -and -not (IsIso $v.$f)) { Fail 'invalid-index' "field $vat.${f}: not an ISO-8601 UTC time" }
+            }
+            # game.unverified (optional author opt-in, same rule as modid.ps1 Test-ModGameUnverified): only 'allow'.
+            if ((Has $v 'game') -and (Has $v.game 'unverified') -and -not ($v.game.unverified -is [string] -and $v.game.unverified -ceq 'allow')) {
+                $gv = $v.game.unverified
+                $shown = if ($null -eq $gv) { 'null' } elseif ($gv -is [string] -or $gv -is [ValueType]) { "$gv" } else { $gv.GetType().Name }
+                Fail 'invalid-index' "field $vat.game.unverified: '$shown' is not 'allow' (leave it out for the default)"
             }
             # Screenshots (any kind, any schema): checked whenever present; their urls in step 5.
             if ((Has $v 'screenshots') -and ($ss = Test-ModScreenshots $v.screenshots)) { Fail 'invalid-index' "field $vat.$ss" }

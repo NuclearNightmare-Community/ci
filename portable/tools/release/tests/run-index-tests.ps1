@@ -154,6 +154,19 @@ try {
         foreach ($k in $Set.Keys) { if ($null -eq $Set[$k]) { $s.Remove($k) } else { $s[$k] = $Set[$k] } }
         $s
     }
+    Step 'add-unverified: game.unverified "allow" is stored on the version; without it game is exactly {version, build}' {
+        param($p)
+        $g = [ordered]@{ version = 'V8.1.2'; build = '26193463'; unverified = 'allow' }
+        Tool add -Entry (New-Entry 'e-unv.json' -version '0.3.0' -SetVersion @{ game = $g }) -Index 'unv-index.json'
+        Expect $p 0 'added: cawaltrip.markers 0.3.0'
+        Tool add -Entry (New-Entry 'e-unv2.json' -mod 'plain' -version '0.3.0') -Index 'unv-index.json'
+        Expect $p 0 'added: cawaltrip.plain 0.3.0'
+        $ix = Get-Content (Join-Path $tmp 'unv-index.json') -Raw | ConvertFrom-Json -DateKind String -Depth 64
+        if ($ix.packages[0].versions[0].game.unverified -cne 'allow') { $p.Add("unverified not stored: $($ix.packages[0].versions[0].game | ConvertTo-Json -Compress)") }
+        $gp = ($ix.packages[1].versions[0].game | ConvertTo-Json -Compress)
+        if ($gp -cne '{"version":"V8.1.2","build":"26193463"}') { $p.Add("default game changed: $gp") }
+    }
+
     Step 'add-screenshots: valid screenshots are stored on the version; signed, verify.ps1 is ok' {
         param($p)
         $shots = @((Shot 1), (Shot 2 -Set @{ url = 'https://github.com/cawaltrip/markers/releases/download/v0.3.0/markers-0.3.0-screenshot-2.jpg'; caption = 'The map'; width = 3840; height = 2160; size = 2097152 }))
@@ -235,6 +248,13 @@ try {
         'scope all (retired)'        = @{ file = 'r-scope-all.json'; version = '0.3.0'; SetVersion = @{ scope = 'all' }; want = "entry field scope: 'all' is not one of client, host, host-plus, both" }
         'scope missing'              = @{ file = 'r-scope-none.json'; version = '0.3.0'; SetVersion = @{ scope = '' }; want = "entry field scope: '' is not one of client, host, host-plus, both" }
         'scope wrong case'           = @{ file = 'r-scope-case.json'; version = '0.3.0'; SetVersion = @{ scope = 'Host' }; want = "entry field scope: 'Host' is not one of client, host, host-plus, both" }
+        'unverified deny'            = @{ file = 'r-unv-deny.json'; version = '0.3.0'; SetVersion = @{ game = [ordered]@{ version = 'V8.1.2'; build = '26193463'; unverified = 'deny' } }; want = "entry field game.unverified: 'deny' is not 'allow' (leave it out for the default)" }
+        'unverified wrong case'      = @{ file = 'r-unv-case.json'; version = '0.3.0'; SetVersion = @{ game = [ordered]@{ version = 'V8.1.2'; build = '26193463'; unverified = 'Allow' } }; want = "entry field game.unverified: 'Allow' is not 'allow'" }
+        'unverified empty'           = @{ file = 'r-unv-empty.json'; version = '0.3.0'; SetVersion = @{ game = [ordered]@{ version = 'V8.1.2'; build = '26193463'; unverified = '' } }; want = "entry field game.unverified: '' is not 'allow'" }
+        'unverified true'            = @{ file = 'r-unv-true.json'; version = '0.3.0'; SetVersion = @{ game = [ordered]@{ version = 'V8.1.2'; build = '26193463'; unverified = $true } }; want = "entry field game.unverified: 'True' is not 'allow'" }
+        'unverified number'          = @{ file = 'r-unv-num.json'; version = '0.3.0'; SetVersion = @{ game = [ordered]@{ version = 'V8.1.2'; build = '26193463'; unverified = 1 } }; want = "entry field game.unverified: '1' is not 'allow'" }
+        'unverified null'            = @{ file = 'r-unv-null.json'; version = '0.3.0'; SetVersion = @{ game = [ordered]@{ version = 'V8.1.2'; build = '26193463'; unverified = $null } }; want = "entry field game.unverified: 'null' is not 'allow'" }
+        'unverified object'          = @{ file = 'r-unv-obj.json'; version = '0.3.0'; SetVersion = @{ game = [ordered]@{ version = 'V8.1.2'; build = '26193463'; unverified = [ordered]@{ a = 1 } } }; want = "entry field game.unverified: 'PSCustomObject' is not 'allow'" }
         'bad displayName'            = @{ file = 'r-dn.json'; version = '0.3.0'; Set = @{ displayName = "Mark`ters" }; want = 'entry field displayName: displayName must not contain control characters' }
         'description missing'        = @{ file = 'r-desc-none.json'; version = '0.3.0'; Set = @{ description = $null }; want = 'entry field description: missing or not a string' }
         'description too long'       = @{ file = 'r-desc-long.json'; version = '0.3.0'; Set = @{ description = ('x' * 281) }; want = 'entry field description: must be 1 to 280 characters (has 281)' }
@@ -489,6 +509,28 @@ try {
         param($p)
         Verify -Index index.json -Revoked revoked.json -Package $pkg -Id cawaltrip.markers -Version 0.1.1
         Expect $p 0 'outcome: ok'
+    }
+
+    # --- dev builds (release.ps1 -Dev, base-pack.ps1 -Dev) are never added or verified ------------------------
+    Step 'dev: add refuses a version with a -dev.<sha7> suffix and a version with devBuild; the index is unchanged' {
+        param($p)
+        $before = (Get-Content $indexFile -Raw)
+        Tool add -Entry (New-Entry 'e-dev.json' -Version '0.1.2-dev.abc1234')
+        Expect $p 1 'refused: entry field version: 0.1.2-dev.abc1234 is a dev build'
+        Tool add -Entry (New-Entry 'e-devbuild.json' -Version '0.1.3' -SetVersion @{ devBuild = 'abc1234abc1234abc1234abc1234abc1234abc1' })
+        Expect $p 1 'refused: entry field version: 0.1.3 is a dev build'
+        if ((Get-Content $indexFile -Raw) -cne $before) { $p.Add('index.json changed') }
+        # Not a dev suffix: -dev.<6 hex> and -devel.abc1234 are ordinary prereleases.
+        Tool add -Entry (New-Entry 'e-pre.json' -Version '0.1.4-dev.abc123'); Expect $p 0 'added: cawaltrip.markers 0.1.4-dev.abc123'
+    }
+    Step 'dev: verify.ps1 rejects an index listing a dev version or devBuild (dev-build)' {
+        param($p)
+        $ix = Read-Index
+        $ix.packages[0].versions[0] | Add-Member -NotePropertyName devBuild -NotePropertyValue 'abc1234' -Force
+        Set-Content -LiteralPath $indexFile -Value ($ix | ConvertTo-Json -Depth 64) -Encoding utf8NoBOM
+        $null = & $Minisign -S -s $keys.release.Sec -m $indexFile -x "$indexFile.minisig" 2>&1
+        Verify -Index index.json
+        Expect $p 1 'outcome: dev-build'
     }
 } finally {
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue

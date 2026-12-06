@@ -210,6 +210,8 @@ try {
             $v = $e.versions[0]
             if ($v -isnot [Management.Automation.PSCustomObject]) { Refuse 'entry field versions[0]: not an object' }
             if (-not (Has $v 'version') -or $v.version -isnot [string] -or $v.version -cnotmatch $SemverRx) { Refuse 'entry field version: missing or not semver' }
+            # A dev build (release.ps1 -Dev, base-pack.ps1 -Dev) is never published (keep in step with verify.ps1).
+            if ($v.version -cmatch '-dev\.[0-9a-f]{7}\z' -or (Has $v 'devBuild')) { Refuse "entry field version: $($v.version) is a dev build (release.ps1 -Dev, base-pack.ps1 -Dev), which is never added to the index" }
             if (-not (Has $v 'url') -or $v.url -isnot [string]) { Refuse 'entry field url: missing or not a string' }
             $m = [regex]::Match($v.url, $UrlRx)
             if (-not $m.Success -or $m.Groups[3].Value -in '.', '..') { Refuse "entry field url: not https://github.com/<repo>/releases/download/v<version>/<file>: $($v.url)" }
@@ -244,6 +246,7 @@ try {
             }
             if (-not (Has $v 'game') -or -not (Has $v.game 'version') -or -not (Has $v.game 'build') -or
                 $v.game.version -isnot [string] -or $v.game.build -isnot [string]) { Refuse 'entry field game: missing or not {version, build} strings' }
+            if ((Has $v.game 'unverified') -and ($gu = Test-ModGameUnverified $v.game.unverified)) { Refuse "entry field $gu" }
 
             # --- merge into the index ---
             $created = -not (Test-Path -LiteralPath $Index -PathType Leaf)
