@@ -599,19 +599,29 @@ try {
         Run $cat $indexTool @('sign-index', '-SecretKey', $sec, '-TrustedKeys', $trustFile, '-Minisign', $Minisign); Expect $p 0 'signed: '
         Run $cat $verify @('-Index', 'index.json', '-Package', (Join-Path $d.Out 'fixture-0.1.0.zip'), '-Id', 'nuclearnightmare-community.fixture', '-Version', '0.1.0', '-TrustedKeys', $trustFile, '-Minisign', $Minisign)
         Expect $p 0 'outcome: ok'
-        # A bad value in an index signed anyway: verify.ps1 says invalid-index.
-        $cat2 = Join-Path $tmp 'catalog-unv2'
-        $null = New-Item -ItemType Directory $cat2
-        Run $cat2 $indexTool @('add', '-Entry', $ef); Expect $p 0 'added: '
-        $ixp = Join-Path $cat2 'index.json'
-        $raw = Get-Content $ixp -Raw
-        if ($raw -cnotmatch '"unverified":\s*"allow"') { $p.Add('index lacks unverified'); return }
-        Set-Content -LiteralPath $ixp -Value ($raw -creplace '"unverified":\s*"allow"', '"unverified": "deny"') -Encoding utf8NoBOM -NoNewline
-        # index.ps1 sign-index refuses an invalid index, so sign by hand.
-        $null = & $Minisign -S -s $sec -m $ixp -x "$ixp.minisig" -t "serial=$((Get-Content $ixp -Raw | ConvertFrom-Json).serial)" 2>&1
-        if ($LASTEXITCODE -ne 0) { $p.Add('minisign failed'); return }
-        Run $cat2 $verify @('-Index', 'index.json', '-Package', (Join-Path $d.Out 'fixture-0.1.0.zip'), '-Id', 'nuclearnightmare-community.fixture', '-Version', '0.1.0', '-TrustedKeys', $trustFile, '-Minisign', $Minisign)
-        if (-not (($script:last | Where-Object { $_ -match "^outcome: invalid-index" }) -and ($script:last | Where-Object { $_ -match "game\.unverified: 'deny' is not 'allow'" }))) { $p.Add("no invalid-index: $($script:last -join ' | ')") }
+        # Bad values in an index signed anyway: verify.ps1 says invalid-index with the exact message (shown text cut at 40).
+        $rows = [ordered]@{
+            'deny' = @('"deny"', 'deny'); 'Allow' = @('"Allow"', 'Allow'); 'empty' = @('""', ''); 'true' = @('true', 'True')
+            'one' = @('1', '1'); 'null' = @('null', 'null'); 'object' = @('{"a": 1}', 'PSCustomObject')
+            'long' = @(('"' + ('x' * 50) + '"'), (('x' * 40) + '...'))
+        }
+        $n = 0
+        foreach ($k in $rows.Keys) {
+            $n++
+            $cat2 = Join-Path $tmp "catalog-unv-bad$n"
+            $null = New-Item -ItemType Directory $cat2
+            Run $cat2 $indexTool @('add', '-Entry', $ef); Expect $p 0 'added: '
+            $ixp = Join-Path $cat2 'index.json'
+            $raw = Get-Content $ixp -Raw
+            if ($raw -cnotmatch '"unverified":\s*"allow"') { $p.Add('index lacks unverified'); return }
+            Set-Content -LiteralPath $ixp -Value ($raw -creplace '"unverified":\s*"allow"', "`"unverified`": $($rows[$k][0])") -Encoding utf8NoBOM -NoNewline
+            # index.ps1 sign-index refuses an invalid index, so sign by hand.
+            $null = & $Minisign -S -s $sec -m $ixp -x "$ixp.minisig" -t "serial=$((Get-Content $ixp -Raw | ConvertFrom-Json).serial)" 2>&1
+            if ($LASTEXITCODE -ne 0) { $p.Add('minisign failed'); return }
+            Run $cat2 $verify @('-Index', 'index.json', '-Package', (Join-Path $d.Out 'fixture-0.1.0.zip'), '-Id', 'nuclearnightmare-community.fixture', '-Version', '0.1.0', '-TrustedKeys', $trustFile, '-Minisign', $Minisign)
+            $wantMsg = "message: field packages[nuclearnightmare-community.fixture].versions[0.1.0].game.unverified: '$($rows[$k][1])' is not 'allow' (leave it out for the default)"
+            if (-not (($script:last | Where-Object { $_ -ceq 'outcome: invalid-index' }) -and ($script:last | Where-Object { $_ -ceq $wantMsg }))) { $p.Add("${k}: no exact invalid-index: $($script:last -join ' | ')") }
+        }
     }
     # --- screenshots ------------------------------------------------------------------------------------
     $twoShots = @([ordered]@{ file = 'docs/shots/map.png'; caption = 'The map with markers' }, [ordered]@{ file = 'docs/Shot2.JPEG'; caption = 'A marker up close' })

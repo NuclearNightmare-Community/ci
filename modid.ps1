@@ -522,6 +522,7 @@ function Test-ModGameUnverified {
     param([AllowNull()] $Value)
     if ($Value -is [string] -and $Value -ceq 'allow') { return $null }
     $shown = if ($null -eq $Value) { 'null' } elseif ($Value -is [string] -or $Value -is [ValueType]) { "$Value" } else { $Value.GetType().Name }
+    if ($shown.Length -gt 40) { $shown = $shown.Substring(0, 40) + '...' }
     return "game.unverified: '$shown' is not 'allow' (leave it out for the default)"
 }
 

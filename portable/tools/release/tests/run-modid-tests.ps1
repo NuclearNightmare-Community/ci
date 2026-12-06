@@ -224,7 +224,7 @@ foreach ($c in $doc.cases) {
             $r = Test-ModJson -Mod ($j | ConvertFrom-Json) -Builtins $builtins
             if ($r.Errors.Count) { $problems.Add("good mod.json refused: $($r.Errors -join '; ')") }
         }
-        $cases = [ordered]@{ '"deny"' = 'deny'; '"Allow"' = 'Allow'; '""' = ''; 'true' = 'True'; '1' = '1'; 'null' = 'null'; '{"a":1}' = 'PSCustomObject' }
+        $cases = [ordered]@{ '"deny"' = 'deny'; '"Allow"' = 'Allow'; '""' = ''; 'true' = 'True'; '1' = '1'; 'null' = 'null'; '{"a":1}' = 'PSCustomObject'; ('"' + ('x' * 50) + '"') = (('x' * 40) + '...') }
         foreach ($k in $cases.Keys) {
             $r = Test-ModJson -Mod ($tpl.Replace('@U@', ",`"unverified`":$k") | ConvertFrom-Json) -Builtins $builtins
             $want = "mod.json field game.unverified: '$($cases[$k])' is not 'allow' (leave it out for the default)"

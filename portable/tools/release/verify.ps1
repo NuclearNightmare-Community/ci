@@ -735,6 +735,7 @@ function CheckIndexFile([string] $file, [string] $sigFile) {
             if ((Has $v 'game') -and (Has $v.game 'unverified') -and -not ($v.game.unverified -is [string] -and $v.game.unverified -ceq 'allow')) {
                 $gv = $v.game.unverified
                 $shown = if ($null -eq $gv) { 'null' } elseif ($gv -is [string] -or $gv -is [ValueType]) { "$gv" } else { $gv.GetType().Name }
+                if ($shown.Length -gt 40) { $shown = $shown.Substring(0, 40) + '...' }
                 Fail 'invalid-index' "field $vat.game.unverified: '$shown' is not 'allow' (leave it out for the default)"
             }
             # Screenshots (any kind, any schema): checked whenever present; their urls in step 5.
