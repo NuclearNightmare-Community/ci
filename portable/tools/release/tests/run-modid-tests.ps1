@@ -597,6 +597,17 @@ foreach ($c in $doc.cases) {
             $e = @(Test-ModMap (& $mk @{ 'map.name' = $badName }))
             if ($e.Count -ne 1 -or -not $e[0].StartsWith('mod.json field map.name: name ')) { $problems.Add("name '$badName': got '$($e -join '; ')'") }
         }
+        # map.region (story 77): optional, displayName's rules, reported as 'region'
+        foreach ($okRg in 'Antarctica', 'East Siberian Sea', ('x' * 64)) {
+            $e = @(Test-ModMap (& $mk @{ 'map.region' = $okRg }))
+            if ($e.Count) { $problems.Add("region '$okRg' is refused: $($e -join '; ')") }
+        }
+        $e = @(Test-ModMap (& $mk @{ 'map.region' = '' }))
+        if ($e.Count -ne 1 -or $e[0] -cne 'mod.json field map.region: region must be 1 to 64 characters') { $problems.Add("empty region: got '$($e -join '; ')'") }
+        foreach ($badRg in ' Lead', 'Trail ', "Tab`there", 'a<b', 'a|b', 'a"b', 'a\b', ('x' * 65), 5, $null, "z$([char]0x200B)w") {
+            $e = @(Test-ModMap (& $mk @{ 'map.region' = $badRg }))
+            if ($e.Count -ne 1 -or -not $e[0].StartsWith('mod.json field map.region: region ')) { $problems.Add("region '$badRg': got '$($e -join '; ')'") }
+        }
         foreach ($okCr in 'CREDITS.md', 'docs/credits.TXT', 'a/b_c-d.1.md') {
             $e = @(Test-ModMap (& $mk @{ 'map.credits' = $okCr }))
             if ($e.Count) { $problems.Add("credits $okCr refused: $($e -join '; ')") }

@@ -922,6 +922,8 @@ try {
         @{ n = 'credits with ..'; m = @{ map = [ordered]@{ level = '/Game/Mods/Fixture/X'; name = 'T'; credits = '../CREDITS.md' } }; want = 'mod.json field map.credits:' }
         @{ n = 'credits not .md or .txt'; m = @{ map = [ordered]@{ level = '/Game/Mods/Fixture/X'; name = 'T'; credits = 'CREDITS.html' } }; want = 'does not end in .md or .txt' }
         @{ n = 'no level'; m = @{ map = [ordered]@{ name = 'T'; credits = 'CREDITS.md' } }; want = 'mod.json field map.level: missing' }
+        @{ n = 'region too long'; m = @{ map = [ordered]@{ level = '/Game/Mods/Fixture/X'; name = 'T'; credits = 'CREDITS.md'; region = ('x' * 65) } }; want = 'mod.json field map.region: region must be 1 to 64 characters' }
+        @{ n = 'region with a pipe'; m = @{ map = [ordered]@{ level = '/Game/Mods/Fixture/X'; name = 'T'; credits = 'CREDITS.md'; region = 'a|b' } }; want = 'mod.json field map.region:' }
         @{ n = 'name not a string'; m = @{ map = [ordered]@{ level = '/Game/Mods/Fixture/X'; name = 5; credits = 'CREDITS.md' } }; want = 'mod.json field map.name:' }
     )
     foreach ($c in $mapRefusals) {

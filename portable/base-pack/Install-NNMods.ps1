@@ -432,11 +432,12 @@ function Test-ModIcon {
     return $null
 }
 
-# Map block (spec-map-mods-v1 story 1; mod-ids.md, "map"): a mod.json "map" {level, name, credits} makes the mod a map.
+# Map block (spec-map-mods-v1 story 1; mod-ids.md, "map"): a mod.json "map" {level, name, credits, region?} makes the mod a map.
 #   Test-ModMap $mod  -> string[] of messages ("mod.json field map...", none when the block is good), checking the
 #                        parsed mod.json's own fields: map is an object; level is /Game/Mods/<Name>/<path> with <Name>
 #                        the mod's name (case-sensitive) and every segment [A-Za-z0-9_]+ (1 to 200 characters, so no
-#                        .. and no other folder); name follows displayName's rules; credits is a path inside the
+#                        .. and no other folder); name follows displayName's rules; region (optional, spec-game-update-v8-3-3
+#                        story 77) follows them too; credits is a path inside the
 #                        package folder Mods/<Name>/ (/ separators, segments [A-Za-z0-9._-]+ not ending in a dot, at
 #                        most 200 characters, ending .md or .txt in any case); scope is both; categories has maps.
 #                        The credits file itself is checked by the caller (Test-ModMapPackage). Text from a package
@@ -472,6 +473,14 @@ function Test-ModMap {
     if (& $has $map 'name') { $mn = $map.name }
     $de = Test-ModDisplayName $mn
     if ($de) { $errs.Add("${at}.name: " + ($de -creplace '\AdisplayName', 'name')) }
+    # region (optional): the touchdown line's place after the name; displayName's rules, no date (the game's)
+    if (& $has $map 'region') {
+        # stricter than displayName, like Nucleus's validName (the text is shown in game and written to the log)
+        $de = Test-ModDisplayName $map.region
+        if ($de) { $errs.Add("${at}.region: " + ($de -creplace '\AdisplayName', 'region')) }
+        elseif ($map.region -cmatch '[\u0080-\u009F\u00A0\u200B-\u200F\u2028-\u202E\u2060-\u2064\uFEFF]') { $errs.Add("${at}.region: region must not contain invisible or C1 control characters") }
+        elseif ($map.region -cmatch '[<>"\\|]') { $errs.Add("${at}.region: region must not contain any of < > `" \ |") }
+    }
     # credits
     $cr = $null
     if (& $has $map 'credits') { $cr = $map.credits }
