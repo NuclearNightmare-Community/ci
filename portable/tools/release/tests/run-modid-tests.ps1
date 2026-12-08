@@ -608,6 +608,15 @@ foreach ($c in $doc.cases) {
             $e = @(Test-ModMap (& $mk @{ 'map.region' = $badRg }))
             if ($e.Count -ne 1 -or -not $e[0].StartsWith('mod.json field map.region: region ')) { $problems.Add("region '$badRg': got '$($e -join '; ')'") }
         }
+        $inv = 'mod.json field map.region: region must not contain invisible or C1 control characters'
+        foreach ($c in 0x85, 0xA0, 0x200B, 0x200F, 0x2028, 0x202E, 0x2060, 0x2064, 0xFEFF) {
+            $e = @(Test-ModMap (& $mk @{ 'map.region' = "a$([char]$c)b" }))
+            if ($e.Count -ne 1 -or $e[0] -cne $inv) { $problems.Add(('region U+{0:X4}: got ' -f $c) + "'$($e -join '; ')'") }
+        }
+        foreach ($c in '<', '>', '"', '\', '|') {
+            $e = @(Test-ModMap (& $mk @{ 'map.region' = "a${c}b" }))
+            if ($e.Count -ne 1 -or $e[0] -cne 'mod.json field map.region: region must not contain any of < > " \ |') { $problems.Add("region with '$c': got '$($e -join '; ')'") }
+        }
         foreach ($okCr in 'CREDITS.md', 'docs/credits.TXT', 'a/b_c-d.1.md') {
             $e = @(Test-ModMap (& $mk @{ 'map.credits' = $okCr }))
             if ($e.Count) { $problems.Add("credits $okCr refused: $($e -join '; ')") }
